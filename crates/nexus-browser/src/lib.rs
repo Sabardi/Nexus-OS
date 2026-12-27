@@ -7,6 +7,7 @@ pub mod backup;
 pub mod capabilities;
 mod cdp;
 pub mod detect;
+pub mod emulate;
 pub mod launch;
 
 pub use detect::{Browser, BrowserKind};

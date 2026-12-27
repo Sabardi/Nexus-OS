@@ -5,6 +5,7 @@ use std::{path::Path, time::Duration};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use nexus_core::store::automation::Step;
 use serde_json::{json, Map, Value};
+use tokio::sync::watch;
 
 use crate::cdp::Page;
 
@@ -13,6 +14,9 @@ const POLL: Duration = Duration::from_millis(150);
 /// Receives progress while a workflow runs.
 pub trait Progress: Send {
     fn log(&mut self, message: String);
+
+    /// Changes to `true` while the user has paused the workflow.
+    fn paused(&self) -> watch::Receiver<bool>;
 }
 
 /// Execute all steps. Stops at the first failure. The caller applies the
@@ -29,7 +33,13 @@ pub async fn run(
         page.call("Emulation.setTimezoneOverride", json!({ "timezoneId": timezone })).await?;
     }
     let mut results = Map::new();
+    let mut paused = progress.paused();
     for (index, step) in steps.iter().enumerate() {
+        if *paused.borrow() {
+            progress.log(format!("Paused before step {}", index + 1));
+        }
+        // An error means that nobody can pause any more.
+        let _ = paused.wait_for(|paused| !paused).await;
         progress.log(format!("Step {}: {}", index + 1, describe(step)));
         run_step(&mut page, step, artifacts, index, &mut results)
             .await

@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{environments::Delete, ApiResult, AppState, Body, Session};
-use crate::App;
+use crate::{services::profiles::Start, App};
 
 pub fn view(app: &App, profile: &Profile) -> Value {
     let mut value = json!(profile);
@@ -93,8 +93,18 @@ pub async fn delete(
 pub async fn start(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::RunProfiles)?;
     let profile = session.profile(&app, &id)?;
-    let started = app.start_profile(&id, false, false).await;
+    let started = app.start_profile(&id, Start::default()).await;
     app.audited(session.name(), "profile.start", &profile.name, started)?;
+    Ok(Json(view(&app, &store::profiles::get(&app.db, &id)?)))
+}
+
+/// Open the browser with the device settings of the profile, for testing websites.
+pub async fn start_device(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    session.require(&app, Permission::RunProfiles)?;
+    let profile = session.profile(&app, &id)?;
+    let device = app.device_of(&profile)?.ok_or_else(|| Error::invalid("this profile has no device settings"))?;
+    let started = app.start_profile(&id, Start { device: Some(device), ..Default::default() }).await;
+    app.audited(session.name(), "profile.device_test", &profile.name, started)?;
     Ok(Json(view(&app, &store::profiles::get(&app.db, &id)?)))
 }
 

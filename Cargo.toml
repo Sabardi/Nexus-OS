@@ -15,6 +15,7 @@ publish = false
 nexus-core = { path = "crates/nexus-core" }
 nexus-net = { path = "crates/nexus-net" }
 nexus-browser = { path = "crates/nexus-browser" }
+nexus-lab = { path = "crates/nexus-lab" }
 nexus-agent = { path = "crates/nexus-agent" }
 nexus-controller = { path = "crates/nexus-controller" }
 
@@ -30,6 +31,7 @@ ed25519-dalek = "3"
 futures-util = "0.3"
 hex = "0.4"
 hmac = "0.12"
+maxminddb = "0.34"
 qrcode = { version = "0.14", default-features = false }
 sha1 = "0.10"
 rand = "0.8"

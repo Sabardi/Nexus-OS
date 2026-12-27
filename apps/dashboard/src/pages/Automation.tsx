@@ -104,7 +104,7 @@ function RunDialog({ run, onClose }: { run: Run; onClose: () => void }) {
           </section>
         ))}
       </div>
-      {!run.finished_at && can('run_automation') && <footer><Button kind="danger" disabled={busy.size > 0} onClick={() => act('cancel', () => api('POST', `/automation/runs/${run.id}/cancel`))}>{t('Cancel run', 'Batalkan')}</Button></footer>}
+      {!run.finished_at && can('run_automation') && <footer><Button disabled={busy.size > 0} onClick={() => act('pause', () => api('POST', `/automation/runs/${run.id}/pause`, { paused: !run.paused }))}>{run.paused ? t('Continue', 'Lanjutkan') : t('Pause', 'Jeda')}</Button><Button kind="danger" disabled={busy.size > 0} onClick={() => act('cancel', () => api('POST', `/automation/runs/${run.id}/cancel`))}>{t('Cancel run', 'Batalkan')}</Button></footer>}
     </Dialog>
   );
 }

@@ -21,6 +21,9 @@ impl Progress for Log {
     fn log(&mut self, message: String) {
         self.0.push(message);
     }
+    fn paused(&self) -> tokio::sync::watch::Receiver<bool> {
+        tokio::sync::watch::channel(false).1
+    }
 }
 
 fn browser() -> Option<Browser> {

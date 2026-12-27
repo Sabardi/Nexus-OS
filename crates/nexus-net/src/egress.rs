@@ -91,7 +91,8 @@ pub async fn direct_ip(echo_url: &str, bind: Option<IpAddr>) -> Result<IpAddr> {
     ask(reqwest::Client::builder().no_proxy().local_address(bind), echo_url).await
 }
 
-async fn through(upstream: &Upstream, echo_url: &str) -> Result<IpAddr> {
+/// The address that websites see behind a proxy.
+pub async fn proxy_ip(upstream: &Upstream, echo_url: &str) -> Result<IpAddr> {
     let ask_via = |url: String| async move {
         let proxy = reqwest::Proxy::all(url).map_err(|_| Error::invalid("the proxy address is invalid"))?;
         ask(reqwest::Client::builder().proxy(proxy), echo_url).await
@@ -122,7 +123,7 @@ async fn through(upstream: &Upstream, echo_url: &str) -> Result<IpAddr> {
 pub async fn verify(upstream: &Upstream, echo_url: &str, expected: Option<&str>) -> EgressReport {
     let mut problems = Vec::new();
     let started = Instant::now();
-    let through = through(upstream, echo_url).await;
+    let through = proxy_ip(upstream, echo_url).await;
     let elapsed = started.elapsed().as_millis() as u64;
     let (egress_ip, latency_ms) = match through {
         Ok(ip) => (Some(ip), Some(elapsed)),

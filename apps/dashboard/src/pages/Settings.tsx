@@ -4,7 +4,7 @@ import { api, useData } from '../api';
 import { useI18n } from '../i18n';
 import { useSession } from '../session';
 import type { SettingsView } from '../types';
-import { Badge, Button, Field, FormDialog, LoadError, PageHead, useAction, type Tone } from '../ui';
+import { Badge, Button, Check, Field, FormDialog, LoadError, PageHead, useAction, type Tone } from '../ui';
 import { Capabilities } from './Nodes';
 import { DisableTwoStep, EnableTwoStep } from './TwoStep';
 
@@ -29,7 +29,7 @@ export function Settings() {
   };
   const names: Record<string, string> = {
     storage: t('Browser data', 'Data browser'), language: t('Language', 'Bahasa'), screen: t('Window size', 'Ukuran jendela'), webrtc: 'WebRTC', user_agent: 'User agent',
-    timezone: t('Time zone', 'Zona waktu'), webgl: 'WebGL', canvas: 'Canvas', audio: 'Audio', fonts: 'Font', hardware_identity: t('Hardware identity', 'Identitas perangkat'),
+    timezone: t('Time zone', 'Zona waktu'), webgl: 'WebGL', canvas: 'Canvas', audio: 'Audio', fonts: 'Font', device_test: t('Device test', 'Uji perangkat'), hardware_identity: t('Hardware identity', 'Identitas perangkat'),
   };
   return (
     <>
@@ -42,8 +42,14 @@ export function Settings() {
           <h2>{t('General', 'Umum')}</h2>
           <form onSubmit={save}><fieldset className="bare" disabled={!editable}>
             <Field label={t('Address for testing the public IP', 'Alamat untuk menguji IP publik')} hint={t('A service that answers with your IP. Contacted only for proxy tests. You can use your own.', 'Layanan yang menjawab dengan IP Anda. Hanya dihubungi saat menguji proxy. Bisa memakai milik sendiri.')}>{(id, hint) => <input id={id} aria-describedby={hint} type="url" required value={form.egress_echo_url} onChange={(e) => setForm({ ...form, egress_echo_url: e.target.value })} />}</Field>
+            <Field label={t('Address for testing IPv6', 'Alamat untuk menguji IPv6')} hint={t('Used in IP and connection.', 'Dipakai di IP dan koneksi.')}>{(id, hint) => <input id={id} aria-describedby={hint} type="url" required value={form.egress_echo_url_v6} onChange={(e) => setForm({ ...form, egress_echo_url_v6: e.target.value })} />}</Field>
             <Field label={t('Browser program (optional)', 'Program browser (opsional)')} hint={data.browsers.length ? `${t('Found:', 'Ditemukan:')} ${data.browsers.map((b) => `${b.kind} ${b.version ?? ''}`.trim()).join(', ')}` : t('No browser found.', 'Browser tidak ditemukan.')}>{(id, hint) => <input id={id} aria-describedby={hint} value={form.browser_path} onChange={(e) => setForm({ ...form, browser_path: e.target.value })} />}</Field>
             <Field label={t('Keep workflow history (days)', 'Simpan riwayat workflow (hari)')}>{(id) => <input id={id} type="number" min={1} max={3650} required value={form.run_retention_days} onChange={(e) => setForm({ ...form, run_retention_days: e.target.valueAsNumber || 0 })} />}</Field>
+            <Field label={t('STUN server for WebRTC (optional)', 'Server STUN untuk WebRTC (opsional)')} hint={t('For example stun:stun.example.com:3478. Lets the lab see the public address that WebRTC shows.', 'Contoh stun:stun.example.com:3478. Agar lab bisa melihat alamat publik yang ditampilkan WebRTC.')}>{(id, hint) => <input id={id} aria-describedby={hint} value={form.stun_url} onChange={(e) => setForm({ ...form, stun_url: e.target.value })} />}</Field>
+            <Field label={t('City database (optional)', 'Database kota (opsional)')} hint={t('Path of an MMDB file such as GeoLite2 City.', 'Lokasi file MMDB seperti GeoLite2 City.')}>{(id, hint) => <input id={id} aria-describedby={hint} value={form.geoip_city_db} onChange={(e) => setForm({ ...form, geoip_city_db: e.target.value })} />}</Field>
+            <Field label={t('Network database (optional)', 'Database jaringan (opsional)')} hint={t('Path of an MMDB file such as GeoLite2 ASN.', 'Lokasi file MMDB seperti GeoLite2 ASN.')}>{(id, hint) => <input id={id} aria-describedby={hint} value={form.geoip_asn_db} onChange={(e) => setForm({ ...form, geoip_asn_db: e.target.value })} />}</Field>
+            <Check checked={form.keep_network_history} onChange={(keep) => setForm({ ...form, keep_network_history: keep })} label={t('Keep a history of IP and connection checks', 'Simpan riwayat pemeriksaan IP dan koneksi')} />
+            <Field label={t('Keep inspections (days)', 'Simpan hasil pemeriksaan (hari)')}>{(id) => <input id={id} type="number" min={1} max={3650} required value={form.inspection_retention_days} onChange={(e) => setForm({ ...form, inspection_retention_days: e.target.valueAsNumber || 0 })} />}</Field>
             {editable && <Button type="submit" kind="primary" disabled={busy.has('save')}>{t('Save', 'Simpan')}</Button>}
           </fieldset></form>
         </section>

@@ -30,8 +30,8 @@ export interface ProfileSettings {
 }
 export interface Profile {
   id: string; environment_id: string; name: string; proxy_id: string | null; settings: ProfileSettings;
-  notes: string; tags: string[]; created_at: string; last_used_at: string | null; memory: number | null;
-  status: { state: string; pid: number | null; browser: string | null; automated: boolean; started_at: string | null; gateway: GatewayStats | null };
+  notes: string; tags: string[]; device_id: string | null; created_at: string; last_used_at: string | null; memory: number | null;
+  status: { state: string; pid: number | null; browser: string | null; automated: boolean; device: string | null; started_at: string | null; gateway: GatewayStats | null };
 }
 
 export interface EgressReport {
@@ -85,7 +85,7 @@ export interface Task {
 export interface Run {
   id: string; task_id: string; task_name: string; trigger: 'manual' | 'schedule'; status: string; attempt: number;
   log: { at: string; message: string }[]; result: Record<string, string | { screenshot: string }>;
-  error: string | null; created_at: string; finished_at: string | null;
+  error: string | null; created_at: string; finished_at: string | null; paused: boolean;
 }
 
 export type Section<T> = { status: 'available'; value: T } | { status: 'unavailable'; value: string };
@@ -104,6 +104,40 @@ export interface BaselineCheck {
   unchecked?: string[];
 }
 
+export type Outcome = 'pass' | 'warning' | 'fail' | 'unknown';
+export interface CheckResult { id: string; outcome: Outcome; detail: string; found: string; evidence: string[]; recommendation: string | null }
+export type PropertyStatus = 'supported' | 'unsupported' | 'restricted' | 'unavailable' | 'not_tested';
+export type PropertyCategory = 'navigator' | 'screen' | 'graphics' | 'audio' | 'fonts' | 'storage' | 'api';
+export interface Property {
+  id: string; category: PropertyCategory; status: PropertyStatus; value: unknown; method: string;
+  limitation: string | null; at: string; emulated: boolean;
+}
+export interface InspectionSummary { id: string; profile_id: string | null; title: string; score: number | null; created_at: string }
+export interface Inspection extends InspectionSummary {
+  report: {
+    properties: Property[]; consistency: { score: number | null; checks: CheckResult[] };
+    computer: Record<string, string | number | null>; device: string | null; headless: boolean;
+  };
+}
+export interface Difference {
+  id: string; category: PropertyCategory; relation: 'same' | 'different' | 'unsupported' | 'unknown'; first: unknown; second: unknown;
+}
+export interface DeviceConfig {
+  category: 'desktop' | 'laptop' | 'tablet' | 'mobile'; width: number; height: number; pixel_ratio: number; touch: boolean;
+  user_agent: string; language: string; timezone: string; notes: string;
+}
+export interface Device { id: string; name: string; config: DeviceConfig; created_at: string }
+export interface Devices { devices: Device[]; templates: { id: string; device: DeviceConfig }[] }
+export interface IpAnswer { address: string | null; error: string | null }
+export interface EgressAddresses { proxy: string | null; endpoint: string | null; v4: IpAnswer; v6: IpAnswer; checked_at: string }
+export interface IpMetadata {
+  source: string; limitation: string; checked_at: string; error: string | null; country: string | null; region: string | null; city: string | null;
+  asn: number | null; organisation: string | null; network: string | null; allocation: string | null;
+}
+export type NetworkInspection = { id: string; title: string; created_at: string } & (
+  { kind: 'ip'; report: EgressAddresses } | { kind: 'diagnostics'; report: CheckResult[] }
+);
+
 export interface AuditEntry {
   seq: number; at: string; actor: string; action: string; target: string; outcome: 'success' | 'denied' | 'failure'; detail: string;
 }
@@ -117,7 +151,10 @@ export interface Overview {
   api: { requests: number; errors: number; average_ms: number }; activity: AuditEntry[] | null;
 }
 export interface SettingsView {
-  settings: { egress_echo_url: string; browser_path: string; run_retention_days: number };
+  settings: {
+    egress_echo_url: string; egress_echo_url_v6: string; browser_path: string; run_retention_days: number; stun_url: string;
+    geoip_city_db: string; geoip_asn_db: string; keep_network_history: boolean; inspection_retention_days: number;
+  };
   capabilities: Capability[]; identity: { id: string; support: string; detail: string }[];
   browsers: { kind: string; path: string; version: string | null }[]; data_dir: string; address: string; tls: boolean;
 }

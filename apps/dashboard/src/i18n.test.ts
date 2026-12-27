@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ago, bytes } from './format';
+import { ago, bytes, csv } from './format';
 import { translateServerText } from './serverText';
 
 test('server messages are translated, unknown ones pass through', () => {
@@ -20,4 +20,8 @@ test('sizes and times are readable', () => {
   expect(ago(null, 'id', now)).toBe('belum pernah');
   expect(ago('2026-01-01T11:58:00Z', 'en', now)).toBe('2 minutes ago');
   expect(ago('2026-01-01T11:59:50Z', 'id', now)).toBe('baru saja');
+});
+
+test('tables are safe to open in a spreadsheet', () => {
+  expect(csv([['a', 'say "hi"'], ['=1+1', -5], [{ width: 1 }, null]])).toBe('"a","say ""hi"""\r\n"\'=1+1","-5"\r\n"{""width"":1}",""');
 });

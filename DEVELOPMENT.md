@@ -9,6 +9,13 @@ scripts\build.ps1       # Windows
 
 The result is `target/release/nexus`. The scripts build the dashboard first, because it is embedded in the program.
 
+The desktop app is a separate build. It needs the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/):
+
+```sh
+cd apps/dashboard && npm ci && npm run build
+cd ../desktop && npm ci && npm run build
+```
+
 ## While developing
 
 ```sh
@@ -32,6 +39,7 @@ Browser tests are skipped if no Chrome is found. Set `NEXUS_REQUIRE_BROWSER=1` t
 ## Rules for changes
 
 - Database changes are new files in `crates/nexus-core/migrations`. Never edit a released one.
-- Text in the dashboard is written in English and Indonesian side by side: `t('Save', 'Simpan')`. Messages from the server are English and translated in `serverText.ts`.
+- Text in the dashboard is written in English and Indonesian side by side: `t('Save', 'Simpan')`. Messages from the server are English and translated in `serverText.ts` and `labText.ts`.
+- Inspections and device tests report honestly: emulated values are labelled, and nothing claims to be other hardware.
 - A feature without an implementation is shown as Planned and has no button.
 - Tests must not contact the internet or change the network of the machine.

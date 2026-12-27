@@ -2,16 +2,19 @@ import { useData } from '../api';
 import { PercentChart } from '../Chart';
 import { ago, bytes, percent } from '../format';
 import { useI18n } from '../i18n';
-import type { Environment, Overview } from '../types';
+import type { Environment, InspectionSummary, Overview, Proxy } from '../types';
 import { Badge, LoadError, PageHead } from '../ui';
 
 export function Dashboard() {
   const { t, tr, lang } = useI18n();
   const { data, error } = useData<Overview>('/overview', 5000);
   const { data: environments } = useData<Environment[]>('/environments', 10_000);
+  const { data: proxies } = useData<Proxy[]>('/proxies', 10_000);
+  const { data: inspections } = useData<InspectionSummary[]>('/fingerprint/history', 30_000);
   if (!data) return <LoadError error={error} />;
   const last = data.history.at(-1);
   const problems = environments?.flatMap((e) => e.problems.map((problem) => ({ environment: e.name, problem }))) ?? [];
+  const tested = proxies?.filter((p) => p.last_check) ?? [];
   const tiles = [
     { href: '#/profiles', label: t('Browsers open', 'Browser terbuka'), value: data.profiles_running, of: data.profiles },
     { href: '#/proxies', label: t('Proxies running', 'Proxy berjalan'), value: data.proxies_running, of: data.proxies },
@@ -58,6 +61,22 @@ export function Dashboard() {
             ? <p className="muted">{t('No problems found in your environments.', 'Tidak ada masalah di environment Anda.')}</p>
             : <ul className="feed">{problems.map(({ environment, problem }) => (
                 <li key={environment + problem}><Badge tone="warn">{environment}</Badge><p>{tr(problem)}</p></li>
+              ))}</ul>}
+        </section>
+        <section className="panel">
+          <h2>{t('Proxy health', 'Kesehatan proxy')} {tested.length > 0 && <span>{tested.filter((p) => p.last_check?.ok).length} / {tested.length}</span>}</h2>
+          {tested.length === 0
+            ? <p className="muted">{t('No proxy has been tested yet.', 'Belum ada proxy yang diuji.')} <a href="#/proxies">{t('Go to proxies', 'Buka proxy')}</a></p>
+            : <ul className="feed compact">{tested.slice(0, 5).map((p) => (
+                <li key={p.id}><Badge tone={p.last_check?.ok ? 'good' : 'bad'}>{p.last_check?.ok ? t('Working', 'Berfungsi') : t('Problem', 'Bermasalah')}</Badge><p>{p.name}</p><small>{ago(p.last_check?.checked_at ?? null, lang)}</small></li>
+              ))}</ul>}
+        </section>
+        <section className="panel">
+          <h2>{t('Browser inspections', 'Pemeriksaan browser')}</h2>
+          {!inspections?.length
+            ? <p className="muted">{t('No browser has been inspected yet.', 'Belum ada browser yang diperiksa.')} <a href="#/fingerprint">{t('Open the lab', 'Buka lab')}</a></p>
+            : <ul className="feed compact">{inspections.slice(0, 5).map((i) => (
+                <li key={i.id}><p>{i.title}</p><span>{i.score === null ? '–' : t(`${i.score}% consistent`, `${i.score}% konsisten`)}</span><small>{ago(i.created_at, lang)}</small></li>
               ))}</ul>}
         </section>
         {data.activity && (

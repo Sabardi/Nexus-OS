@@ -1,11 +1,11 @@
-import { Archive, Copy, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react';
+import { Archive, Copy, MonitorSmartphone, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { api, useData } from '../api';
 import { ago, bytes, dateTime } from '../format';
 import { useI18n } from '../i18n';
 import { RouteLine } from '../RouteLine';
 import { useSession } from '../session';
-import type { Environment, Profile, ProfileSettings, Proxy } from '../types';
+import type { Devices, Environment, Profile, ProfileSettings, Proxy } from '../types';
 import { Badge, Button, Check, Dialog, Empty, Field, FormDialog, LoadError, PageHead, useAction } from '../ui';
 import { CloneDialog, DeleteDialog } from './Environments';
 
@@ -44,7 +44,7 @@ export function Profiles() {
     });
   // A filter must not leave hidden profiles in the selection.
   const chosen = shown.filter((p) => selected.has(p.id));
-  const act = (profile: Profile, action: 'start' | 'stop') => run(profile.id, () => api('POST', `/profiles/${profile.id}/${action}`));
+  const act = (profile: Profile, action: 'start' | 'stop' | 'device-test') => run(profile.id, () => api('POST', `/profiles/${profile.id}/${action}`));
   async function bulk(action: 'start' | 'stop') {
     const wanted = action === 'start' ? 'stopped' : 'running';
     const targets = chosen.filter((p) => p.status.state === wanted);
@@ -114,8 +114,8 @@ export function Profiles() {
                       <td className="tick"><input type="checkbox" aria-label={profile.name} checked={selected.has(profile.id)} onChange={() => toggle(profile.id)} /></td>
                       <td><b>{profile.name}</b><small>{names.get(profile.environment_id)?.name}</small>{profile.tags.length > 0 && <span className="tags">{profile.tags.map((name) => <span key={name}>{name}</span>)}</span>}</td>
                       <td>
-                        <Badge tone={running ? 'good' : stopped ? 'idle' : 'busy'}>{running ? (profile.status.automated ? t('Automated', 'Otomatis') : t('Running', 'Berjalan')) : stopped ? t('Stopped', 'Berhenti') : t('Busy', 'Sibuk')}</Badge>
-                        {running && <small>{profile.status.browser}{profile.memory ? ` · ${bytes(profile.memory)}` : ''}</small>}
+                        <Badge tone={running ? 'good' : stopped ? 'idle' : 'busy'}>{running ? (profile.status.device ? t('Device test', 'Uji perangkat') : profile.status.automated ? t('Automated', 'Otomatis') : t('Running', 'Berjalan')) : stopped ? t('Stopped', 'Berhenti') : t('Busy', 'Sibuk')}</Badge>
+                        {running && <small>{profile.status.browser}{profile.status.device && ` · ${profile.status.device}`}{profile.memory ? ` · ${bytes(profile.memory)}` : ''}</small>}
                       </td>
                       <td><RouteLine profile={profile} environment={names.get(profile.environment_id)} proxies={proxies ?? []} /></td>
                       <td>{ago(profile.last_used_at, lang)}</td>
@@ -123,6 +123,7 @@ export function Profiles() {
                         {can('run_profiles') && (running
                           ? <Button disabled={busy.has(profile.id)} onClick={() => act(profile, 'stop')}><Square size={15} />{t('Stop', 'Hentikan')}</Button>
                           : <Button kind="primary" disabled={!stopped || busy.has(profile.id)} onClick={() => act(profile, 'start')}><Play size={15} />{busy.has(profile.id) ? t('Opening…', 'Membuka…') : t('Start', 'Jalankan')}</Button>)}
+                        {stopped && profile.device_id && can('run_profiles') && <Button kind="icon" disabled={busy.has(profile.id)} title={t('Start as device test (emulated)', 'Jalankan sebagai uji perangkat (emulasi)')} aria-label={t(`Device test with ${profile.name}`, `Uji perangkat dengan ${profile.name}`)} onClick={() => act(profile, 'device-test')}><MonitorSmartphone size={16} /></Button>}
                         {manage && <span className="icons">
                           <Button kind="icon" title={t('Edit', 'Ubah')} aria-label={t(`Edit ${profile.name}`, `Ubah ${profile.name}`)} onClick={() => setOpen({ kind: 'edit', item: profile })}><Pencil size={16} /></Button>
                           <Button kind="icon" title={t('Clone', 'Gandakan')} aria-label={t(`Clone ${profile.name}`, `Gandakan ${profile.name}`)} onClick={() => setOpen({ kind: 'clone', item: profile })}><Copy size={16} /></Button>
@@ -170,7 +171,9 @@ function EditDialog({ item, profiles, environments, proxies, preset, onClose }: 
   const { t } = useI18n();
   const [form, setForm] = useState({
     environment_id: item?.environment_id ?? (preset || environments[0]?.id || ''), name: item?.name ?? '', proxy_id: item?.proxy_id ?? '', notes: item?.notes ?? '',
+    device_id: item?.device_id ?? '',
   });
+  const { data: devices } = useData<Devices>('/devices');
   const [settings, setSettings] = useState<ProfileSettings>(item?.settings ?? DEFAULTS);
   const set = <K extends keyof ProfileSettings>(key: K, value: ProfileSettings[K]) => setSettings((all) => ({ ...all, [key]: value }));
   const [tags, setTags] = useState(item?.tags.join(', ') ?? '');
@@ -183,7 +186,7 @@ function EditDialog({ item, profiles, environments, proxies, preset, onClose }: 
     if (!source) return;
     setSettings(source.settings);
     setTags(source.tags.join(', '));
-    setForm((all) => ({ ...all, environment_id: source.environment_id, proxy_id: source.proxy_id ?? '', notes: source.notes }));
+    setForm((all) => ({ ...all, environment_id: source.environment_id, proxy_id: source.proxy_id ?? '', notes: source.notes, device_id: source.device_id ?? '' }));
   }
   const profile = { ...form, settings, tags: tags.split(',') };
   const save = () => item
@@ -218,6 +221,7 @@ function EditDialog({ item, profiles, environments, proxies, preset, onClose }: 
           <option value="default">{t('Browser default', 'Bawaan browser')}</option>
         </select>}</Field>
         <Field label={t('User agent (optional)', 'User agent (opsional)')} hint={t('Changes the text only. Websites can still tell the real browser.', 'Hanya mengubah teks. Situs tetap bisa mengenali browser aslinya.')}>{(id, hint) => <input id={id} aria-describedby={hint} maxLength={512} value={settings.user_agent} onChange={(e) => set('user_agent', e.target.value)} />}</Field>
+        {Boolean(devices?.devices.length) && <Field label={t('Device for tests (optional)', 'Perangkat untuk uji (opsional)')} hint={t('Used only when you start a device test.', 'Hanya dipakai saat Anda menjalankan uji perangkat.')}>{(id, hint) => <select id={id} aria-describedby={hint} value={form.device_id} onChange={(e) => setForm({ ...form, device_id: e.target.value })}><option value="">{t('None', 'Tidak ada')}</option>{devices?.devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>}</Field>}
       </div>
       <Field label={t('Labels (optional)', 'Label (opsional)')} hint={t('Separate them with commas, for example: shop, client A.', 'Pisahkan dengan koma, misalnya: toko, klien A.')}>{(id, hint) => <input id={id} aria-describedby={hint} value={tags} onChange={(e) => setTags(e.target.value)} />}</Field>
       <Field label={t('Notes', 'Catatan')}>{(id) => <textarea id={id} rows={2} maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />}</Field>

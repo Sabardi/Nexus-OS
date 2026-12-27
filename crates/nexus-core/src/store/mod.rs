@@ -1,7 +1,9 @@
 //! Typed access to the database, one module per subject.
 
 pub mod automation;
+pub mod devices;
 pub mod environments;
+pub mod inspections;
 pub mod ip_inventory;
 pub mod nodes;
 pub mod notifications;

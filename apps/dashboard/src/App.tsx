@@ -1,5 +1,5 @@
 import {
-  Bell, Boxes, Gauge, Globe, LogOut, Network, ScrollText, Server, Settings as SettingsIcon, ShieldCheck, Users, Workflow,
+  Bell, Boxes, Fingerprint, Gauge, Globe, LogOut, MonitorSmartphone, Network, Radar, ScrollText, Server, Settings as SettingsIcon, ShieldCheck, Users, Workflow,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, setSignedOutHandler, useData } from './api';
@@ -10,8 +10,11 @@ import { Badge, Button, Dialog, LoadError } from './ui';
 import { ago } from './format';
 import { Activity } from './pages/Activity';
 import { Automation } from './pages/Automation';
+import { Connection } from './pages/Connection';
 import { Dashboard } from './pages/Dashboard';
+import { Devices } from './pages/Devices';
 import { Environments } from './pages/Environments';
+import { FingerprintLab } from './pages/FingerprintLab';
 import { NetworkSafety } from './pages/NetworkSafety';
 import { Nodes } from './pages/Nodes';
 import { Profiles } from './pages/Profiles';
@@ -25,8 +28,11 @@ const PAGES = [
   { id: 'profiles', en: 'Browser profiles', id_: 'Profil browser', icon: Globe, view: Profiles },
   { id: 'environments', en: 'Environments', id_: 'Environment', icon: Boxes, view: Environments },
   { id: 'proxies', en: 'Proxies', id_: 'Proxy', icon: Network, view: Proxies },
+  { id: 'fingerprint', en: 'Fingerprint Lab', id_: 'Fingerprint Lab', icon: Fingerprint, view: FingerprintLab },
+  { id: 'devices', en: 'Devices', id_: 'Perangkat', icon: MonitorSmartphone, view: Devices },
   { id: 'automation', en: 'Automation', id_: 'Automation', icon: Workflow, view: Automation },
   { id: 'nodes', en: 'Nodes', id_: 'Node', icon: Server, view: Nodes },
+  { id: 'connection', en: 'IP and connection', id_: 'IP dan koneksi', icon: Radar, view: Connection, needs: 'inspect_network' },
   { id: 'network', en: 'Network safety', id_: 'Keamanan jaringan', icon: ShieldCheck, view: NetworkSafety, needs: 'inspect_network' },
   { id: 'activity', en: 'Logs and audit', id_: 'Log dan audit', icon: ScrollText, view: Activity, needs: 'view_audit' },
   { id: 'team', en: 'Team', id_: 'Tim', icon: Users, view: Team, needs: 'manage_users' },

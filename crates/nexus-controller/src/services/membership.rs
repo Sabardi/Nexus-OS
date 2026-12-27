@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
-use super::{lock, App};
+use super::{lock, profiles::Start, App};
 
 const PREFIX: &str = "nexus-node-";
 const ALLOWED: &str = "remote_control";
@@ -163,7 +163,7 @@ impl App {
                 _ => store::proxies::get(&self.db, id)?.name,
             };
             let result = match action {
-                Action::StartProfile => self.start_profile(id, false, false).await.map(|_| ()),
+                Action::StartProfile => self.start_profile(id, Start::default()).await.map(|_| ()),
                 Action::StopProfile => self.profiles.stop(id).await,
                 // The owner of this computer approved this when allowing remote control.
                 Action::StartProxy => self.start_proxy(id, true).await,

@@ -1,8 +1,11 @@
+import { LAB_TEXT } from './labText';
+
 /**
  * Indonesian versions of messages that the server sends in English. Unknown
  * messages are shown unchanged, so a missing entry is never an error.
  */
 const EXACT: Record<string, string> = {
+  ...LAB_TEXT,
   'NEXUS is not running': 'NEXUS sedang tidak berjalan',
   'please sign in': 'Silakan masuk',
   'wrong username or password': 'Nama pengguna atau kata sandi salah',
@@ -105,6 +108,8 @@ const EXACT: Record<string, string> = {
 };
 
 const PATTERNS: [RegExp, string][] = [
+  [/^request failed: (.*)$/, 'Layanan uji tidak bisa dihubungi: $1'],
+  [/^the registry could not be asked: .*$/, 'Registry tidak bisa dihubungi'],
   [/^cannot reach the controller: .*$/, 'NEXUS lain tidak bisa dihubungi. Periksa alamat, port, dan firewall-nya'],
   [/^proxy (.+) could not prove that it is your server.*$/, 'proxy "$1" tidak bisa membuktikan bahwa itu server Anda'],
   [/^port (\d+) is reserved for management access.*$/, 'Port $1 dilindungi untuk akses management seperti RDP atau SSH'],

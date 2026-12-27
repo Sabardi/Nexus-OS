@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{ApiResult, AppState, Body, Session};
-use crate::App;
+use crate::{services::profiles::Start, App};
 
 pub fn view(app: &App, environment: &Environment) -> Result<Value> {
     let profiles = store::profiles::list(&app.db, Some(&environment.id))?;
@@ -53,6 +53,7 @@ pub async fn create(State(app): AppState, session: Session, Body(mut input): Bod
         settings: ProfileSettings::default(),
         notes: String::new(),
         tags: Vec::new(),
+        device_id: None,
     });
     if let Some(profile) = &mut profile {
         profile.validate()?;
@@ -115,7 +116,7 @@ pub async fn start(State(app): AppState, session: Session, Path(id): Path<String
         if app.profiles.status(&profile.id).state == "running" {
             continue;
         }
-        let result = app.start_profile(&profile.id, false, false).await;
+        let result = app.start_profile(&profile.id, Start::default()).await;
         match app.audited(session.name(), "profile.start", &profile.name, result) {
             Ok(_) => started += 1,
             Err(error) => errors.push(format!("{}: {error}", profile.name)),
@@ -242,6 +243,7 @@ pub async fn import(State(app): AppState, session: Session, Body(input): Body<Im
             settings: profile.settings,
             notes: profile.notes,
             tags: Vec::new(),
+            device_id: None,
         };
         profile.validate()?;
         profiles.push(profile);

@@ -5,6 +5,7 @@ mod accounts;
 mod assets;
 mod automation;
 mod environments;
+mod lab;
 mod network;
 mod nodes;
 mod profiles;
@@ -190,6 +191,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/profiles/bulk", post(profiles::create_many))
         .route("/profiles/{id}", put(profiles::update).delete(profiles::delete))
         .route("/profiles/{id}/start", post(profiles::start))
+        .route("/profiles/{id}/device-test", post(profiles::start_device))
         .route("/profiles/{id}/stop", post(profiles::stop))
         .route("/profiles/{id}/clone", post(profiles::clone))
         .route("/profiles/{id}/backups", get(profiles::backups).post(profiles::backup))
@@ -215,8 +217,20 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/automation/tasks/{id}", put(automation::update).delete(automation::delete))
         .route("/automation/tasks/{id}/run", post(automation::run))
         .route("/automation/runs", get(automation::runs))
+        .route("/automation/runs/{id}/pause", post(automation::pause))
         .route("/automation/runs/{id}/cancel", post(automation::cancel))
         .route("/automation/runs/{id}/files/{file}", get(automation::file))
+        .route("/fingerprint/inspect", post(lab::inspect))
+        .route("/fingerprint/history", get(lab::history))
+        .route("/fingerprint/history/{id}", get(lab::get).delete(lab::delete))
+        .route("/fingerprint/compare", get(lab::compare))
+        .route("/devices", get(lab::devices).post(lab::create_device))
+        .route("/devices/check", post(lab::check_device))
+        .route("/devices/{id}", put(lab::update_device).delete(lab::delete_device))
+        .route("/network/ip", post(lab::ip))
+        .route("/network/ip/metadata", post(lab::metadata))
+        .route("/network/diagnostics", post(lab::diagnostics))
+        .route("/network/history", get(lab::network_history).delete(lab::clear_network_history))
         .route("/network/report", get(network::report))
         .route("/network/operations", get(network::operations))
         .route("/network/baseline", get(network::check).post(network::save))
@@ -231,6 +245,8 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(middleware::from_fn(require_app_header))
         .layer(middleware::from_fn_with_state(app.clone(), measure));
     Router::new()
+        .nest("/api/v1", api.clone())
+        // The dashboard, which always has the same version as the program.
         .nest("/api", api)
         .fallback(assets::serve)
         .layer(middleware::from_fn_with_state(app.clone(), check_host))

@@ -23,6 +23,7 @@ use nexus_core::{
     },
     Error, Result,
 };
+use nexus_lab::device::Device;
 use nexus_net::{
     egress,
     proxy::{self, Accept, ProxyHandle, ProxyOptions, Route, StatsSnapshot, Upstream},
@@ -43,6 +44,8 @@ struct Running {
     gateway: Option<ProxyHandle>,
     started_at: String,
     automated: bool,
+    /// Name of the device settings during a device test.
+    pub device: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -55,6 +58,8 @@ pub struct ProfileStatus {
     pub pid: Option<u32>,
     pub browser: Option<BrowserKind>,
     pub automated: bool,
+    /// Name of the device settings during a device test.
+    pub device: Option<String>,
     pub started_at: Option<String>,
     pub gateway: Option<StatsSnapshot>,
 }
@@ -81,6 +86,7 @@ impl ProfileRuntime {
             pid: None,
             browser: None,
             automated: false,
+            device: None,
             started_at: None,
             gateway: None,
         };
@@ -92,6 +98,7 @@ impl ProfileRuntime {
                 status.pid = Some(running.browser.pid);
                 status.browser = Some(running.browser.kind);
                 status.automated = running.automated;
+                status.device = running.device.clone();
                 status.started_at = Some(running.started_at.clone());
                 status.gateway = running.gateway.as_ref().map(ProxyHandle::stats);
             }
@@ -160,6 +167,17 @@ impl ProfileRuntime {
         }
     }
 
+    /// Resolves when the browser of a profile is not running.
+    pub async fn until_closed(&self, id: &str) {
+        let exited = match lock(&self.0).get(id) {
+            Some(Slot::Running(running)) => Some(running.browser.exited()),
+            _ => None,
+        };
+        if let Some(mut exited) = exited {
+            let _ = exited.wait_for(|done| *done).await;
+        }
+    }
+
     /// Free the slot when the user closes the browser window.
     fn watch_exit(&self, id: String, launch_id: String, mut exited: tokio::sync::watch::Receiver<bool>) {
         let runtime = self.clone();
@@ -180,6 +198,18 @@ pub struct BackupFile {
     pub size: u64,
 }
 
+/// How to start a browser. The default is a normal window.
+#[derive(Default)]
+pub struct Start {
+    /// Open an automation port.
+    pub automated: bool,
+    pub headless: bool,
+    /// Page to open instead of the profile's start page.
+    pub open: Option<String>,
+    /// Name and settings of a device to emulate, for tests.
+    pub device: Option<(String, Device)>,
+}
+
 /// Most profiles that can be created in one step.
 const MAX_BULK: usize = 200;
 
@@ -195,7 +225,7 @@ impl App {
     /// The proxies a profile may use, in order. `None` means a direct connection
     /// that the user chose. A profile's own proxy always wins, even in a direct
     /// environment, so setting one can only make routing stricter.
-    fn route(&self, environment: &Environment, profile: &Profile) -> Result<Option<Vec<Upstream>>> {
+    pub(super) fn route(&self, environment: &Environment, profile: &Profile) -> Result<Option<Vec<Upstream>>> {
         if environment.policy == RoutePolicy::ManualDirect && profile.proxy_id.is_none() {
             return Ok(None);
         }
@@ -228,8 +258,11 @@ impl App {
         )))
     }
 
-    pub async fn start_profile(&self, id: &str, automated: bool, headless: bool) -> Result<Option<String>> {
-        let profile = store::profiles::get(&self.db, id)?;
+    pub async fn start_profile(&self, id: &str, start: Start) -> Result<Option<String>> {
+        let Start { automated, headless, open, device } = start;
+        // Device settings are applied over the automation port.
+        let automated = automated || device.is_some();
+        let mut profile = store::profiles::get(&self.db, id)?;
         let environment = store::environments::get(&self.db, &profile.environment_id)?;
         let reservation = self.profiles.reserve(id, "starting")?;
         let route = self.route(&environment, &profile)?;
@@ -260,6 +293,9 @@ impl App {
             .await
             .map_err(|_| Error::internal("browser detection failed"))?;
         let browser = detect::choose(&browsers, profile.settings.browser)?;
+        if let Some(url) = open {
+            profile.settings.start_url = url;
+        }
         create_private_dir(&self.dir("profiles"))?;
         let dir = self.profile_dir(id);
         create_private_dir(&dir)?;
@@ -274,6 +310,11 @@ impl App {
         })
         .await?;
         let devtools = running.devtools.clone();
+        if let (Some((_, device)), Some(devtools)) = (&device, &devtools) {
+            let url = Some(profile.settings.start_url.clone()).filter(|url| !url.is_empty());
+            let url = url.unwrap_or_else(|| "about:blank".into());
+            self.emulate(devtools.clone(), device, browser.version.as_deref(), url);
+        }
         let (launch_id, exited) = (new_id(), running.exited());
         lock(&self.profiles.0).insert(
             id.to_owned(),
@@ -283,6 +324,7 @@ impl App {
                 gateway,
                 started_at: now(),
                 automated,
+                device: device.map(|(name, _)| name),
             })),
         );
         drop(reservation);
@@ -307,6 +349,7 @@ impl App {
             settings: source.settings,
             notes: source.notes,
             tags: source.tags,
+            device_id: source.device_id,
         };
         self.create_profile(input, copy_data.then_some(id)).await
     }

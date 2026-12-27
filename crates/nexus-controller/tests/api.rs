@@ -465,6 +465,116 @@ async fn many_profiles_and_sharing_with_the_team() {
     assert_eq!(operator.get("/api/profiles").await.as_array().unwrap().len(), 6);
 }
 
+fn has_browser() -> bool {
+    let found = nexus_browser::detect::installed("").iter().any(|browser| browser.kind.is_chromium());
+    assert!(found || std::env::var_os("NEXUS_REQUIRE_BROWSER").is_none(), "no browser installed");
+    found
+}
+
+#[tokio::test]
+async fn browsers_are_inspected_with_and_without_device_settings() {
+    if !has_browser() {
+        return;
+    }
+    let nexus = Nexus::start().await;
+    let owner = nexus.owner().await;
+    let echo = format!("{}/agent/v1/ip", nexus.base);
+    let settings = json!({ "egress_echo_url": echo, "browser_path": "", "run_retention_days": 30 });
+    owner.ok(Method::PUT, "/api/v1/settings", settings).await;
+    let proxy = owner.ok(Method::POST, "/api/v1/proxies", local_proxy("exit", free_port())).await;
+    owner
+        .ok(
+            Method::POST,
+            &format!("/api/v1/proxies/{}/start", proxy["id"].as_str().unwrap()),
+            json!({ "approve": true }),
+        )
+        .await;
+
+    let templates = owner.get("/api/v1/devices").await["templates"].clone();
+    let phone = templates.as_array().unwrap().iter().find(|t| t["id"] == "mobile").unwrap()["device"].clone();
+    let checks = owner.ok(Method::POST, "/api/v1/devices/check", phone.clone()).await;
+    assert!(checks.as_array().unwrap().iter().all(|check| check["outcome"] == "pass"), "{checks}");
+    let mut broken = phone.clone();
+    broken["width"] = json!(1);
+    let save = |name: &str, config: &Value| json!({ "name": name, "config": config });
+    assert_eq!(owner.status(Method::POST, "/api/v1/devices", save("bad", &broken)).await, 422);
+    let device = owner.ok(Method::POST, "/api/v1/devices", save("Phone", &phone)).await;
+
+    let environment = json!({ "environment": { "name": "lab", "policy": "proxy_required", "proxy_id": proxy["id"] } });
+    let environment = owner.ok(Method::POST, "/api/v1/environments", environment).await;
+    let profile = json!({
+        "environment_id": environment["id"], "name": "main", "device_id": device["id"],
+        "settings": { "language": "id-ID" }
+    });
+    let profile = owner.ok(Method::POST, "/api/v1/profiles", profile).await;
+
+    let inspect = |device: bool| json!({ "profile_id": profile["id"], "device": device, "headless": true });
+    let real = owner.ok(Method::POST, "/api/v1/fingerprint/inspect", inspect(false)).await;
+    let test = owner.ok(Method::POST, "/api/v1/fingerprint/inspect", inspect(true)).await;
+    let property = |report: &Value, id: &str| {
+        report["report"]["properties"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap().clone()
+    };
+    let check = |report: &Value, id: &str| {
+        let all = report["report"]["consistency"]["checks"].as_array().unwrap();
+        all.iter().find(|c| c["id"] == id).unwrap()["outcome"].clone()
+    };
+    assert_eq!(property(&real, "language")["value"], "id-ID");
+    assert_eq!(property(&real, "language")["emulated"], false);
+    for id in ["storage", "language", "webrtc"] {
+        assert_eq!(check(&real, id), "pass", "{id}: {real}");
+    }
+    // The proxy of this test leaves through this computer.
+    assert_eq!(check(&real, "route"), "warning");
+    assert_eq!(property(&real, "webrtc_public")["status"], "not_tested");
+
+    let screen = property(&test, "screen_size");
+    assert_eq!((&screen["value"]["width"], &screen["emulated"]), (&json!(412), &json!(true)), "{screen}");
+    assert_eq!(check(&test, "device"), "pass");
+    assert!(property(&test, "user_agent")["value"].as_str().unwrap().contains("Android"));
+    // Real hardware is reported as it is, and the test does not hide itself.
+    for id in ["hardware_concurrency", "canvas", "audio_rendering"] {
+        assert_eq!(property(&test, id)["emulated"], false);
+    }
+    assert_eq!(property(&test, "hardware_concurrency")["value"], property(&real, "hardware_concurrency")["value"]);
+    assert_eq!(property(&test, "remote_controlled")["value"], true);
+    assert_eq!(test["report"]["device"], "Phone");
+    assert_eq!(owner.get("/api/v1/profiles").await[0]["status"]["state"], "stopped");
+
+    let (first, second) = (real["id"].as_str().unwrap(), test["id"].as_str().unwrap());
+    let path = format!("/api/v1/fingerprint/compare?first={first}&second={second}");
+    let differences = owner.get(&path).await;
+    let relation =
+        |id: &str| differences.as_array().unwrap().iter().find(|d| d["id"] == id).unwrap()["relation"].clone();
+    assert_eq!((relation("screen_size"), relation("local_storage")), (json!("different"), json!("same")));
+    assert_eq!(owner.get("/api/v1/fingerprint/history").await.as_array().unwrap().len(), 2);
+    owner.ok(Method::DELETE, &format!("/api/v1/fingerprint/history/{first}"), json!({})).await;
+    assert_eq!(owner.get("/api/v1/fingerprint/history").await.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn network_is_inspected_and_history_can_be_deleted() {
+    let nexus = Nexus::start().await;
+    let owner = nexus.owner().await;
+    let echo = format!("{}/agent/v1/ip", nexus.base);
+    let settings = json!({
+        "egress_echo_url": echo, "egress_echo_url_v6": echo, "browser_path": "", "run_retention_days": 30
+    });
+    owner.ok(Method::PUT, "/api/v1/settings", settings.clone()).await;
+    let direct = owner.ok(Method::POST, "/api/v1/network/ip", json!({ "proxy_id": null })).await;
+    assert_eq!((&direct["v4"]["address"], &direct["v6"]["address"]), (&json!("127.0.0.1"), &Value::Null));
+    assert_eq!(owner.status(Method::POST, "/api/v1/network/ip/metadata", json!({ "address": "10.0.0.1" })).await, 422);
+    let checks = owner.ok(Method::POST, "/api/v1/network/diagnostics", json!({ "proxy_id": null })).await;
+    let https = checks.as_array().unwrap().iter().find(|c| c["id"] == "https_v4").unwrap();
+    assert_eq!(https["outcome"], "pass");
+    assert_eq!(owner.get("/api/v1/network/history").await.as_array().unwrap().len(), 2);
+    owner.ok(Method::DELETE, "/api/v1/network/history", json!({})).await;
+    let mut off = settings;
+    off["keep_network_history"] = json!(false);
+    owner.ok(Method::PUT, "/api/v1/settings", off).await;
+    owner.ok(Method::POST, "/api/v1/network/ip", json!({ "proxy_id": null })).await;
+    assert_eq!(owner.get("/api/v1/network/history").await, json!([]));
+}
+
 /// The complete path: environment, own proxy, browser, automation, backup.
 #[tokio::test]
 async fn automation_runs_in_a_real_browser_through_the_proxy() {
@@ -505,6 +615,17 @@ async fn automation_runs_in_a_real_browser_through_the_proxy() {
     let path = format!("/api/automation/tasks/{}/run", task["id"].as_str().unwrap());
     let run = finished(&owner, &path).await;
     assert_eq!(run["status"], "succeeded", "{run}");
+    // A paused run waits before its next step and then completes.
+    let id = owner.ok(Method::POST, &path, json!({})).await["id"].as_str().unwrap().to_owned();
+    let pause = format!("/api/automation/runs/{id}/pause");
+    owner.ok(Method::POST, &pause, json!({ "paused": true })).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let current = owner.get("/api/automation/runs").await[0].clone();
+    assert_eq!((&current["id"], &current["status"], &current["paused"]), (&json!(id), &json!("running"), &json!(true)));
+    owner.ok(Method::POST, &pause, json!({ "paused": false })).await;
+    let resumed = wait_for_run(&owner, &json!(id)).await;
+    assert_eq!(resumed["status"], "succeeded", "{resumed}");
+    assert_eq!(owner.status(Method::POST, &pause, json!({ "paused": true })).await, 409);
     let file = format!("/api/automation/runs/{}/files/step-4.png", run["id"].as_str().unwrap());
     assert_eq!(owner.status(Method::GET, &file, Value::Null).await, 200);
     assert_eq!(owner.status(Method::GET, &file.replace("step-4", "..%2f..%2fnexus"), Value::Null).await, 404);
@@ -531,9 +652,13 @@ async fn automation_runs_in_a_real_browser_through_the_proxy() {
 
 async fn finished(client: &Client, start: &str) -> Value {
     let id = client.ok(Method::POST, start, json!({})).await["id"].clone();
+    wait_for_run(client, &id).await
+}
+
+async fn wait_for_run(client: &Client, id: &Value) -> Value {
     for _ in 0..600 {
         let runs = client.get("/api/automation/runs").await;
-        let run = runs.as_array().unwrap().iter().find(|run| run["id"] == id).unwrap().clone();
+        let run = runs.as_array().unwrap().iter().find(|run| run["id"] == *id).unwrap().clone();
         if !run["finished_at"].is_null() {
             return run;
         }

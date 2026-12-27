@@ -25,3 +25,14 @@ export function ago(iso: string | null, lang: Lang, now = Date.now()): string {
   }
   return lang === 'id' ? 'baru saja' : 'just now';
 }
+
+/** Table text for spreadsheets. */
+export function csv(rows: unknown[][]): string {
+  const cell = (value: unknown) => {
+    let text = typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
+    // Spreadsheets run text that starts like this as a formula.
+    if (typeof value === 'string' && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    return `"${text.replaceAll('"', '""')}"`;
+  };
+  return rows.map((row) => row.map(cell).join(',')).join('\r\n');
+}

@@ -349,6 +349,7 @@ mod tests {
                 settings: Default::default(),
                 notes: String::new(),
                 tags: Vec::new(),
+                device_id: None,
             },
         )
         .unwrap();

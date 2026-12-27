@@ -1,6 +1,7 @@
 //! Application state and the services that act on it.
 
 pub mod automation;
+pub mod lab;
 pub mod membership;
 pub mod monitor;
 pub mod network;

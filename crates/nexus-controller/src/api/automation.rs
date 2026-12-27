@@ -12,6 +12,7 @@ use nexus_core::{
     },
     Error,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{ApiResult, AppState, Body, Session};
@@ -101,7 +102,32 @@ pub async fn runs(State(app): AppState, session: Session) -> ApiResult<Json<Valu
         let tasks = visible(&app, &session)?;
         runs.retain(|run| tasks.iter().any(|task| task.id == run.task_id));
     }
-    Ok(Json(json!(runs)))
+    let view = |run: &store::automation::Run| {
+        let mut value = json!(run);
+        value["paused"] = json!(app.automation.is_paused(&run.id));
+        value
+    };
+    Ok(Json(runs.iter().map(view).collect()))
+}
+
+#[derive(Deserialize)]
+pub struct Pause {
+    paused: bool,
+}
+
+/// Pause before the next step, or continue.
+pub async fn pause(
+    State(app): AppState,
+    session: Session,
+    Path(id): Path<String>,
+    Body(input): Body<Pause>,
+) -> ApiResult<Json<Value>> {
+    session.require(&app, Permission::RunAutomation)?;
+    let run = store::automation::get_run(&app.db, &id)?;
+    task(&app, &session, &run.task_id)?;
+    let action = if input.paused { "automation.pause" } else { "automation.resume" };
+    app.audited(session.name(), action, &run.task_name, app.automation.pause(&id, input.paused))?;
+    Ok(Json(json!({})))
 }
 
 pub async fn cancel(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {

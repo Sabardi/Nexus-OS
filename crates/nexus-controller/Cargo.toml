@@ -18,6 +18,7 @@ hex.workspace = true
 nexus-agent.workspace = true
 nexus-browser.workspace = true
 nexus-core.workspace = true
+nexus-lab.workspace = true
 nexus-net.workspace = true
 reqwest.workspace = true
 qrcode.workspace = true

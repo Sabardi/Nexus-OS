@@ -1,6 +1,21 @@
 # Changelog
 
-## 0.1.0 (not released yet)
+## 0.2.0 (not released yet)
+
+- Desktop app with installers for Windows, macOS and Linux
+- Use the connection of your own server: share it there, paste one code here. Encrypted, with a pinned certificate
+- Fingerprint Lab: inspection of a profile's browser, technical consistency, comparison, history, export
+- Device tests with labelled emulation of screen, touch, user agent text, language and time zone
+- Public IPv4 and IPv6 address, registration data, optional local MMDB files, DNS and connection tests
+- Two-step sign-in with recovery codes
+- Start and stop browsers and proxies on nodes, if the owner of the node allows it
+- Up to 200 profiles at once, labels, templates, environments shared with chosen people
+- Automation runs can be paused and continued
+- The API is also available under `/api/v1`
+
+The database changes. NEXUS makes a backup and asks before it updates an existing one.
+
+## 0.1.0 (not released)
 
 First version.
 

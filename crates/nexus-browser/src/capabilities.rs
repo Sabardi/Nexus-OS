@@ -54,6 +54,11 @@ pub fn identity() -> Vec<IdentityCapability> {
         } else {
             item("timezone", Support::Emulated, "The browser process starts with the chosen time zone.")
         },
+        item(
+            "device_test",
+            Support::Emulated,
+            "Emulates screen, touch and user agent text for testing websites. Websites can see that a test controls the browser.",
+        ),
         item("webgl", Support::DiagnosticOnly, "Reports the real graphics hardware."),
         item("canvas", Support::DiagnosticOnly, "Renders as the real browser does."),
         item("audio", Support::DiagnosticOnly, "Behaves as the real browser does."),

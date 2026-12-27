@@ -93,6 +93,8 @@ pub struct Profile {
     pub settings: ProfileSettings,
     pub notes: String,
     pub tags: Vec<String>,
+    /// Device settings for tests. They do not apply to normal starts.
+    pub device_id: Option<String>,
     pub created_at: String,
     pub last_used_at: Option<String>,
 }
@@ -110,6 +112,8 @@ pub struct ProfileInput {
     pub notes: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default)]
+    pub device_id: Option<String>,
 }
 
 impl ProfileInput {
@@ -130,14 +134,16 @@ impl ProfileInput {
             return Err(Error::invalid("a profile can have at most 10 labels"));
         }
         self.tags = tags;
-        if self.proxy_id.as_deref() == Some("") {
-            self.proxy_id = None;
+        for id in [&mut self.proxy_id, &mut self.device_id] {
+            if id.as_deref() == Some("") {
+                *id = None;
+            }
         }
         self.settings.validate()
     }
 }
 
-const COLUMNS: &str = "id, environment_id, name, proxy_id, settings, notes, created_at, last_used_at, tags";
+const COLUMNS: &str = "id, environment_id, name, proxy_id, settings, notes, created_at, last_used_at, tags, device_id";
 
 fn read(row: &Row) -> rusqlite::Result<Profile> {
     let settings: String = row.get(4)?;
@@ -152,6 +158,7 @@ fn read(row: &Row) -> rusqlite::Result<Profile> {
         created_at: row.get(6)?,
         last_used_at: row.get(7)?,
         tags: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
+        device_id: row.get(9)?,
     })
 }
 
@@ -174,8 +181,8 @@ pub fn get(db: &Db, id: &str) -> Result<Profile> {
 pub fn create(db: &Db, input: &ProfileInput) -> Result<Profile> {
     let id = new_id();
     db.lock().execute(
-        "INSERT INTO browser_profiles (id, environment_id, name, proxy_id, settings, notes, created_at, tags)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO browser_profiles (id, environment_id, name, proxy_id, settings, notes, created_at, tags, device_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             id,
             input.environment_id,
@@ -184,7 +191,8 @@ pub fn create(db: &Db, input: &ProfileInput) -> Result<Profile> {
             serde_json::to_string(&input.settings)?,
             input.notes,
             now(),
-            serde_json::to_string(&input.tags)?
+            serde_json::to_string(&input.tags)?,
+            input.device_id
         ],
     )?;
     get(db, &id)
@@ -193,7 +201,7 @@ pub fn create(db: &Db, input: &ProfileInput) -> Result<Profile> {
 pub fn update(db: &Db, id: &str, input: &ProfileInput) -> Result<Profile> {
     let changed = db.lock().execute(
         "UPDATE browser_profiles SET environment_id = ?2, name = ?3, proxy_id = ?4, settings = ?5, notes = ?6,
-             tags = ?7
+             tags = ?7, device_id = ?8
          WHERE id = ?1",
         params![
             id,
@@ -202,7 +210,8 @@ pub fn update(db: &Db, id: &str, input: &ProfileInput) -> Result<Profile> {
             input.proxy_id,
             serde_json::to_string(&input.settings)?,
             input.notes,
-            serde_json::to_string(&input.tags)?
+            serde_json::to_string(&input.tags)?,
+            input.device_id
         ],
     )?;
     expect_change(changed, "profile")?;
@@ -241,6 +250,7 @@ mod tests {
             settings: ProfileSettings::default(),
             notes: String::new(),
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            device_id: None,
         };
         let mut good = input(&[" Shop ", "shop", "", "id"]);
         good.validate().unwrap();
