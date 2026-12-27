@@ -50,6 +50,8 @@ pub struct Proxy {
     pub provider: String,
     pub last_check: Option<serde_json::Value>,
     pub created_at: String,
+    /// Set when the connection is encrypted between two NEXUS programs.
+    pub tls_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -79,6 +81,9 @@ pub struct ProxyInput {
     /// Remote proxies: the user states that they own this server.
     #[serde(default)]
     pub ownership_confirmed: bool,
+    /// Only set by NEXUS itself. An update without it keeps the stored value.
+    #[serde(skip)]
+    pub tls_fingerprint: Option<String>,
 }
 
 fn default_connections() -> u32 {
@@ -91,7 +96,33 @@ fn default_idle_timeout() -> u32 {
     300
 }
 
+/// A host name or IP address, without scheme, port or path.
+pub fn valid_host(host: &str) -> bool {
+    !host.is_empty() && host.len() <= 253 && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c))
+}
+
 impl ProxyInput {
+    /// A proxy with default limits and without a password.
+    pub fn new(name: &str, kind: ProxyKind, protocol: Protocol, host: &str, port: u16) -> Self {
+        Self {
+            name: name.into(),
+            kind,
+            protocol,
+            host: host.into(),
+            port,
+            username: String::new(),
+            egress_ip: String::new(),
+            max_connections: default_connections(),
+            connect_timeout_s: default_connect_timeout(),
+            idle_timeout_s: default_idle_timeout(),
+            allow_private_destinations: false,
+            autostart: false,
+            provider: String::new(),
+            ownership_confirmed: false,
+            tls_fingerprint: None,
+        }
+    }
+
     /// `protected_ports` are the ports reserved for management access.
     pub fn validate(&mut self, protected_ports: &[u16], has_password: bool) -> Result<()> {
         self.name = clean_name("the proxy name", &self.name)?;
@@ -134,10 +165,7 @@ impl ProxyInput {
                 }
             }
             ProxyKind::Remote => {
-                let valid = !self.host.is_empty()
-                    && self.host.len() <= 253
-                    && self.host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c));
-                if !valid {
+                if !valid_host(&self.host) {
                     return Err(Error::invalid("the host must be a host name or IP address"));
                 }
                 if !self.ownership_confirmed || self.provider.is_empty() {
@@ -153,7 +181,7 @@ impl ProxyInput {
 
 const COLUMNS: &str = "id, name, kind, engine, protocol, host, port, username, secret_id, egress_ip,
     max_connections, connect_timeout_s, idle_timeout_s, allow_private_destinations, autostart,
-    provider, last_check, created_at";
+    provider, last_check, created_at, tls_fingerprint";
 
 fn read(row: &Row) -> rusqlite::Result<Proxy> {
     let (kind, protocol): (String, String) = (row.get(2)?, row.get(4)?);
@@ -177,6 +205,7 @@ fn read(row: &Row) -> rusqlite::Result<Proxy> {
         provider: row.get(15)?,
         last_check: last_check.and_then(|text| serde_json::from_str(&text).ok()),
         created_at: row.get(17)?,
+        tls_fingerprint: row.get(18)?,
     })
 }
 
@@ -202,12 +231,14 @@ pub fn save(db: &Db, id: Option<&str>, input: &ProxyInput, secret_id: Option<&st
     let changed = db.lock().execute(
         if id.is_none() {
             "INSERT INTO proxies (id, name, kind, protocol, host, port, username, secret_id, egress_ip,
-               max_connections, connect_timeout_s, idle_timeout_s, allow_private_destinations, autostart, provider, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
+               max_connections, connect_timeout_s, idle_timeout_s, allow_private_destinations, autostart, provider, created_at,
+               tls_fingerprint)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
         } else {
             "UPDATE proxies SET name = ?2, kind = ?3, protocol = ?4, host = ?5, port = ?6, username = ?7, secret_id = ?8,
                egress_ip = ?9, max_connections = ?10, connect_timeout_s = ?11, idle_timeout_s = ?12,
-               allow_private_destinations = ?13, autostart = ?14, provider = ?15, last_check = NULL
+               allow_private_destinations = ?13, autostart = ?14, provider = ?15, last_check = NULL,
+               tls_fingerprint = coalesce(?17, tls_fingerprint)
              WHERE id = ?1 AND ?16 IS NOT NULL"
         },
         params![
@@ -226,7 +257,8 @@ pub fn save(db: &Db, id: Option<&str>, input: &ProxyInput, secret_id: Option<&st
             input.allow_private_destinations,
             input.autostart,
             input.provider,
-            now()
+            now(),
+            input.tls_fingerprint
         ],
     )?;
     expect_change(changed, "proxy")?;

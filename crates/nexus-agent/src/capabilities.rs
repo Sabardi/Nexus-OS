@@ -3,6 +3,9 @@
 use nexus_browser::Browser;
 use serde::Serialize;
 
+/// Reported by the agent, because it can change while it runs.
+pub const REMOTE_CONTROL: &str = "remote_control";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {

@@ -44,6 +44,24 @@ const EXACT: Record<string, string> = {
   'There is no browser profile in this environment': 'Belum ada profil browser di environment ini',
   'interrupted because NEXUS stopped': 'Terputus karena NEXUS berhenti',
   'cancelled': 'Dibatalkan',
+  'enter the code from your authenticator app or a recovery code': 'Masukkan kode dari aplikasi authenticator atau kode pemulihan',
+  'the code is wrong or was already used': 'Kode salah atau sudah pernah dipakai',
+  'the code is wrong; check that the clock of your phone is correct': 'Kode salah. Pastikan jam di ponsel Anda benar',
+  'start again and scan the new QR code': 'Ulangi dari awal dan pindai kode QR yang baru',
+  'two-step sign-in is already on': 'Masuk dua langkah sudah aktif',
+  'this is not a complete NEXUS server code; copy it again': 'Ini bukan kode server NEXUS yang lengkap. Salin lagi kodenya',
+  'this is not a complete NEXUS node code; copy it again': 'Ini bukan kode node NEXUS yang lengkap. Salin lagi kodenya',
+  'only a shared connection of this computer has a code': 'Hanya koneksi yang dibagikan dari komputer ini yang punya kode',
+  'this computer already belongs to another NEXUS; leave it first': 'Komputer ini sudah tergabung ke NEXUS lain. Keluar dulu dari sana',
+  'the enrollment token is invalid or has expired': 'Kode tidak berlaku atau sudah kedaluwarsa. Buat kode baru',
+  'the controller no longer accepts this node; enroll it again': 'NEXUS itu tidak lagi menerima komputer ini. Keluar, lalu gabung lagi dengan kode baru',
+  'remote control is not allowed on that computer; its owner can allow it there': 'Kendali jarak jauh belum diizinkan di komputer itu. Izinkan dari NEXUS di sana',
+  'remote control is not allowed on this computer': 'Kendali jarak jauh tidak diizinkan di komputer itu',
+  'a label must have at most 30 characters and no comma': 'Label maksimal 30 karakter dan tanpa koma',
+  'a profile can have at most 10 labels': 'Satu profil maksimal punya 10 label',
+  'create 1 to 200 profiles at once': 'Buat 1 sampai 200 profil sekaligus',
+  'Allowed by its owner': 'Diizinkan oleh pemiliknya',
+  'Not allowed by its owner': 'Tidak diizinkan oleh pemiliknya',
   // Capabilities
   'Cookies, local storage, IndexedDB, cache, extensions and settings live in a separate folder per profile.': 'Cookie, local storage, IndexedDB, cache, ekstensi, dan pengaturan disimpan di folder terpisah untuk tiap profil.',
   "Sets the browser's preferred languages.": 'Mengatur bahasa pilihan browser.',
@@ -87,6 +105,8 @@ const EXACT: Record<string, string> = {
 };
 
 const PATTERNS: [RegExp, string][] = [
+  [/^cannot reach the controller: .*$/, 'NEXUS lain tidak bisa dihubungi. Periksa alamat, port, dan firewall-nya'],
+  [/^proxy (.+) could not prove that it is your server.*$/, 'proxy "$1" tidak bisa membuktikan bahwa itu server Anda'],
   [/^port (\d+) is reserved for management access.*$/, 'Port $1 dilindungi untuk akses management seperti RDP atau SSH'],
   [/^not started, because the policy requires a working proxy: (.*)$/, 'Tidak dijalankan, karena kebijakan mewajibkan proxy yang berfungsi: $1'],
   [/^the egress address (\S+) is not assigned to this computer$/, 'Alamat keluar $1 tidak terpasang di komputer ini'],

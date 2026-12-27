@@ -7,6 +7,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod logging;
+pub mod mfa;
 pub mod rbac;
 pub mod secrets;
 pub mod store;

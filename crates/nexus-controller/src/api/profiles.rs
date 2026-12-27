@@ -25,7 +25,7 @@ pub fn view(app: &App, profile: &Profile) -> Value {
 
 pub async fn list(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::View)?;
-    Ok(Json(store::profiles::list(&app.db, None)?.iter().map(|p| view(&app, p)).collect()))
+    Ok(Json(session.profiles(&app)?.iter().map(|p| view(&app, p)).collect()))
 }
 
 pub async fn create(
@@ -38,6 +38,27 @@ pub async fn create(
     let created = store::profiles::create(&app.db, &input);
     let profile = app.audited(session.name(), "profile.create", &input.name, created)?;
     Ok(Json(view(&app, &profile)))
+}
+
+#[derive(Deserialize)]
+pub struct CreateMany {
+    profile: ProfileInput,
+    count: usize,
+    /// Profile whose browser data every new profile starts with.
+    #[serde(default)]
+    copy_from: Option<String>,
+}
+
+pub async fn create_many(
+    State(app): AppState,
+    session: Session,
+    Body(input): Body<CreateMany>,
+) -> ApiResult<Json<Value>> {
+    session.require(&app, Permission::ManageEnvironments)?;
+    let created = app.create_profiles(&input.profile, input.count, input.copy_from.as_deref()).await;
+    let target = format!("{} x{}", input.profile.name, input.count);
+    let profiles = app.audited(session.name(), "profile.create", &target, created)?;
+    Ok(Json(json!({ "created": profiles.len() })))
 }
 
 pub async fn update(
@@ -71,7 +92,7 @@ pub async fn delete(
 
 pub async fn start(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::RunProfiles)?;
-    let profile = store::profiles::get(&app.db, &id)?;
+    let profile = session.profile(&app, &id)?;
     let started = app.start_profile(&id, false, false).await;
     app.audited(session.name(), "profile.start", &profile.name, started)?;
     Ok(Json(view(&app, &store::profiles::get(&app.db, &id)?)))
@@ -79,7 +100,7 @@ pub async fn start(State(app): AppState, session: Session, Path(id): Path<String
 
 pub async fn stop(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::RunProfiles)?;
-    let profile = store::profiles::get(&app.db, &id)?;
+    let profile = session.profile(&app, &id)?;
     let stopped = app.profiles.stop(&id).await;
     app.audited(session.name(), "profile.stop", &profile.name, stopped)?;
     Ok(Json(view(&app, &profile)))
@@ -106,6 +127,7 @@ pub async fn clone(
 
 pub async fn backups(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::View)?;
+    session.profile(&app, &id)?;
     Ok(Json(json!(app.backups(&id)?)))
 }
 

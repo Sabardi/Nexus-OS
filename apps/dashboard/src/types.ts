@@ -6,6 +6,7 @@ export type Permission =
 
 export interface User {
   id: string; username: string; role: Role; disabled: boolean; created_at: string; last_login_at: string | null;
+  mfa_enabled: boolean; restricted: boolean; environments: string[];
 }
 export interface Status {
   app: string; version: string; setup_required: boolean; user: User | null; permissions: Permission[] | null;
@@ -29,7 +30,7 @@ export interface ProfileSettings {
 }
 export interface Profile {
   id: string; environment_id: string; name: string; proxy_id: string | null; settings: ProfileSettings;
-  notes: string; created_at: string; last_used_at: string | null; memory: number | null;
+  notes: string; tags: string[]; created_at: string; last_used_at: string | null; memory: number | null;
   status: { state: string; pid: number | null; browser: string | null; automated: boolean; started_at: string | null; gateway: GatewayStats | null };
 }
 
@@ -41,7 +42,7 @@ export interface Proxy {
   id: string; name: string; kind: 'local' | 'remote'; engine: string; protocol: 'http' | 'socks5'; host: string; port: number;
   username: string | null; has_password: boolean; egress_ip: string | null; max_connections: number;
   connect_timeout_s: number; idle_timeout_s: number; allow_private_destinations: boolean; autostart: boolean;
-  provider: string; last_check: EgressReport | null; status: 'running' | 'stopped' | 'external'; stats: GatewayStats | null;
+  tls_fingerprint: string | null; provider: string; last_check: EgressReport | null; status: 'running' | 'stopped' | 'external'; stats: GatewayStats | null;
 }
 export interface IpRecord {
   id: string; address: string; ip_type: string; provider: string; server: string; interface: string;
@@ -60,7 +61,13 @@ export interface Node {
   online: boolean; created_at: string; last_heartbeat_at: string | null;
 }
 export interface NodeCommand {
-  id: string; action: string; status: string; result: unknown; created_by: string; created_at: string;
+  id: string; action: string; target: string | null; status: string; result: unknown; created_by: string; created_at: string;
+}
+
+export interface Membership { controller: string | null; remote_control: boolean; problem: string | null }
+export interface Inventory {
+  profiles: { id: string; name: string; environment: string | null; status: { state: string } }[];
+  proxies: { id: string; name: string; status: Proxy['status'] }[];
 }
 
 export type Step =

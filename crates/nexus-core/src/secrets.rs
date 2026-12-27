@@ -99,6 +99,11 @@ impl SecretStore {
         Sha256::new().chain_update(b"nexus-file-key-v1").chain_update(self.key).finalize().into()
     }
 
+    /// Id under which the two-step secret of an account is stored.
+    pub fn mfa_id(user_id: &str) -> String {
+        format!("mfa-{user_id}")
+    }
+
     pub fn put(&self, value: &Sensitive) -> Result<String> {
         let id = new_id();
         self.put_as(&id, value)?;

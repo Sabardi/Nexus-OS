@@ -31,7 +31,7 @@ pub fn view(app: &App, environment: &Environment) -> Result<Value> {
 
 pub async fn list(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::View)?;
-    let environments = store::environments::list(&app.db)?;
+    let environments = session.environments(&app)?;
     Ok(Json(environments.iter().map(|e| view(&app, e)).collect::<Result<Vec<_>>>()?.into()))
 }
 
@@ -52,6 +52,7 @@ pub async fn create(State(app): AppState, session: Session, Body(mut input): Bod
         proxy_id: None,
         settings: ProfileSettings::default(),
         notes: String::new(),
+        tags: Vec::new(),
     });
     if let Some(profile) = &mut profile {
         profile.validate()?;
@@ -107,7 +108,7 @@ pub async fn delete(
 /// Start every stopped profile. Reports each failure instead of stopping at the first.
 pub async fn start(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::RunProfiles)?;
-    store::environments::get(&app.db, &id)?;
+    session.environment(&app, &id)?;
     let mut errors = Vec::new();
     let mut started = 0;
     for profile in store::profiles::list(&app.db, Some(&id))? {
@@ -125,7 +126,7 @@ pub async fn start(State(app): AppState, session: Session, Path(id): Path<String
 
 pub async fn stop(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::RunProfiles)?;
-    store::environments::get(&app.db, &id)?;
+    session.environment(&app, &id)?;
     for profile in store::profiles::list(&app.db, Some(&id))? {
         if app.profiles.status(&profile.id).state == "running" {
             let stopped = app.profiles.stop(&profile.id).await;
@@ -240,6 +241,7 @@ pub async fn import(State(app): AppState, session: Session, Body(input): Body<Im
             proxy_id: None,
             settings: profile.settings,
             notes: profile.notes,
+            tags: Vec::new(),
         };
         profile.validate()?;
         profiles.push(profile);

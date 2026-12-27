@@ -32,6 +32,7 @@ pub struct NodeCommand {
     pub id: String,
     pub node_id: String,
     pub action: String,
+    pub target: Option<String>,
     pub status: String,
     pub result: Option<Value>,
     pub created_by: String,
@@ -128,18 +129,24 @@ pub fn delete(db: &Db, id: &str) -> Result<()> {
     expect_change(changed, "node")
 }
 
-pub fn queue_command(db: &Db, node_id: &str, action: &str, created_by: &str) -> Result<NodeCommand> {
+pub fn queue_command(
+    db: &Db,
+    node_id: &str,
+    action: &str,
+    target: Option<&str>,
+    created_by: &str,
+) -> Result<NodeCommand> {
     let id = new_id();
     db.lock().execute(
-        "INSERT INTO node_commands (id, node_id, action, status, created_by, created_at)
-         VALUES (?1, ?2, ?3, 'queued', ?4, ?5)",
-        params![id, node_id, action, created_by, now()],
+        "INSERT INTO node_commands (id, node_id, action, status, created_by, created_at, target)
+         VALUES (?1, ?2, ?3, 'queued', ?4, ?5, ?6)",
+        params![id, node_id, action, created_by, now(), target],
     )?;
     commands(db, node_id, 100)?.into_iter().find(|c| c.id == id).ok_or_else(|| Error::not_found("command"))
 }
 
 /// Hand out queued commands once. Commands nobody answered in time expire.
-pub fn take_commands(db: &Db, node_id: &str) -> Result<Vec<(String, String)>> {
+pub fn take_commands(db: &Db, node_id: &str) -> Result<Vec<(String, String, Option<String>)>> {
     db.transaction(|tx| {
         tx.execute(
             "UPDATE node_commands SET status = 'expired', finished_at = ?2
@@ -147,9 +154,9 @@ pub fn take_commands(db: &Db, node_id: &str) -> Result<Vec<(String, String)>> {
             params![node_id, now(), to_timestamp(Utc::now() - Duration::minutes(COMMAND_LIFETIME_MIN))],
         )?;
         let mut statement = tx.prepare(
-            "UPDATE node_commands SET status = 'sent' WHERE node_id = ?1 AND status = 'queued' RETURNING id, action",
+            "UPDATE node_commands SET status = 'sent' WHERE node_id = ?1 AND status = 'queued' RETURNING id, action, target",
         )?;
-        let rows = statement.query_map([node_id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        let rows = statement.query_map([node_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
         Ok(rows)
     })
 }
@@ -166,7 +173,7 @@ pub fn finish_command(db: &Db, node_id: &str, id: &str, ok: bool, result: &Value
 pub fn commands(db: &Db, node_id: &str, limit: usize) -> Result<Vec<NodeCommand>> {
     let connection = db.lock();
     let mut statement = connection.prepare_cached(
-        "SELECT id, node_id, action, status, result, created_by, created_at, finished_at
+        "SELECT id, node_id, action, status, result, created_by, created_at, finished_at, target
          FROM node_commands WHERE node_id = ?1 ORDER BY created_at DESC LIMIT ?2",
     )?;
     let rows = statement
@@ -180,6 +187,7 @@ pub fn commands(db: &Db, node_id: &str, limit: usize) -> Result<Vec<NodeCommand>
                 created_by: r.get(5)?,
                 created_at: r.get(6)?,
                 finished_at: r.get(7)?,
+                target: r.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -203,7 +211,7 @@ mod tests {
         let expired = create_token(&db, "ana", -1).unwrap();
         assert!(enroll(&db, &expired, &enrollment).is_err());
 
-        let command = queue_command(&db, &node.id, "ping", "ana").unwrap();
+        let command = queue_command(&db, &node.id, "ping", None, "ana").unwrap();
         assert_eq!(take_commands(&db, &node.id).unwrap().len(), 1);
         assert!(take_commands(&db, &node.id).unwrap().is_empty());
         finish_command(&db, &node.id, &command.id, true, &Value::Null).unwrap();

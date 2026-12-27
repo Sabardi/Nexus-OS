@@ -1,4 +1,4 @@
-import { FlaskConical, Pencil, Play, Plus, Square, Trash2 } from 'lucide-react';
+import { FlaskConical, KeyRound, Pencil, Play, Plus, Server, Share2, Square, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { api, useData } from '../api';
 import { ago, bytes } from '../format';
@@ -6,6 +6,7 @@ import { useI18n } from '../i18n';
 import { useSession } from '../session';
 import type { EgressReport, IpRecord, Proxy } from '../types';
 import { Badge, Button, Check, Empty, Field, FormDialog, LoadError, PageHead, Tabs, useAction, type Tone } from '../ui';
+import { CodeDialog, ConnectDialog, ShareDialog } from './ServerConnection';
 
 export function Proxies() {
   const { t } = useI18n();
@@ -27,7 +28,8 @@ function ProxyList() {
   const { data, error, refresh } = useData<Proxy[]>('/proxies', 3000);
   const { busy, run, toast } = useAction(refresh);
   const [open, setOpen] = useState<Open<Proxy>>(null);
-  const close = () => { setOpen(null); void refresh(); };
+  const [server, setServer] = useState<'connect' | 'share' | Proxy | null>(null);
+  const close = () => { setOpen(null); setServer(null); void refresh(); };
   const manage = can('manage_proxies');
   async function verify(proxy: Proxy) {
     const report = await api<EgressReport>('POST', `/proxies/${proxy.id}/verify`);
@@ -38,12 +40,16 @@ function ProxyList() {
     <section>
       <div className="section-head">
         <p className="muted">{t('Several proxies on one server with one public IP still leave through that same IP.', 'Beberapa proxy di satu server dengan satu IP publik tetap keluar lewat IP yang sama.')}</p>
-        {manage && <Button kind="primary" onClick={() => setOpen({ kind: 'edit' })}><Plus size={16} />{t('New proxy', 'Proxy baru')}</Button>}
+        {manage && <div className="actions">
+          <Button kind="primary" onClick={() => setServer('connect')}><Server size={16} />{t('Use my server', 'Pakai server saya')}</Button>
+          <Button onClick={() => setServer('share')}><Share2 size={16} />{t('Share this connection', 'Bagikan koneksi ini')}</Button>
+          <Button onClick={() => setOpen({ kind: 'edit' })}><Plus size={16} />{t('New proxy', 'Proxy baru')}</Button>
+        </div>}
       </div>
       <LoadError error={error} />
       {data?.length === 0 ? (
         <Empty title={t('No proxies yet', 'Belum ada proxy')}>
-          <p>{t('Run one on this computer, or add one that you run on your own server.', 'Jalankan satu di komputer ini, atau tambahkan proxy yang berjalan di server Anda sendiri.')}</p>
+          <p>{t('You do not need to rent one. Let browsers here use the connection of a server you already have, or run NEXUS on that server and choose a direct connection.', 'Tidak perlu menyewa. Browser di sini bisa memakai koneksi server yang sudah Anda punya, atau jalankan NEXUS di server itu dan pilih koneksi langsung.')}</p>
         </Empty>
       ) : (
         <div className="table-wrap">
@@ -56,7 +62,7 @@ function ProxyList() {
                 return (
                   <tr key={proxy.id}>
                     <td><b>{proxy.name}</b><small><code>{proxy.protocol}://{proxy.host}:{proxy.port}</code></small></td>
-                    <td><Badge tone={tone}>{label}</Badge>{proxy.has_password && <small>{t('Password set', 'Pakai kata sandi')}</small>}</td>
+                    <td><Badge tone={tone}>{label}</Badge>{proxy.has_password && <small>{proxy.tls_fingerprint ? t('Encrypted, with password', 'Terenkripsi, pakai kata sandi') : t('Password set', 'Pakai kata sandi')}</small>}</td>
                     <td>{check
                       ? <><Badge tone={check.ok ? 'good' : 'bad'}>{check.egress_ip ?? t('No connection', 'Tidak terhubung')}</Badge>
                           <small>{ago(check.checked_at, lang)}{check.latency_ms !== null && ` · ${check.latency_ms} ms`}</small>
@@ -74,6 +80,7 @@ function ProxyList() {
                         <Button disabled={busy.has(proxy.id) || proxy.status === 'stopped'} onClick={() => run(proxy.id, () => verify(proxy))}><FlaskConical size={15} />{busy.has(proxy.id) ? t('Testing…', 'Menguji…') : t('Test', 'Uji')}</Button>
                       </>}
                       {manage && <span className="icons">
+                        {proxy.kind === 'local' && proxy.tls_fingerprint && <Button kind="icon" title={t('Show code', 'Tampilkan kode')} aria-label={t(`Code of ${proxy.name}`, `Kode ${proxy.name}`)} onClick={() => setServer(proxy)}><KeyRound size={16} /></Button>}
                         <Button kind="icon" disabled={proxy.status === 'running'} title={proxy.status === 'running' ? t('Stop it first', 'Hentikan dulu') : t('Edit', 'Ubah')} aria-label={t(`Edit ${proxy.name}`, `Ubah ${proxy.name}`)} onClick={() => setOpen({ kind: 'edit', item: proxy })}><Pencil size={16} /></Button>
                         <Button kind="icon" disabled={proxy.status === 'running'} title={proxy.status === 'running' ? t('Stop it first', 'Hentikan dulu') : t('Delete', 'Hapus')} aria-label={t(`Delete ${proxy.name}`, `Hapus ${proxy.name}`)} onClick={() => setOpen({ kind: 'delete', item: proxy })}><Trash2 size={16} /></Button>
                       </span>}
@@ -85,6 +92,9 @@ function ProxyList() {
           </table>
         </div>
       )}
+      {server === 'connect' && <ConnectDialog onClose={close} />}
+      {server === 'share' && <ShareDialog onShared={(proxy) => { setServer(proxy); void refresh(); }} onClose={close} />}
+      {server !== null && typeof server === 'object' && <CodeDialog proxy={server} onClose={close} />}
       {open?.kind === 'edit' && <ProxyDialog item={open.item} onClose={close} />}
       {open?.kind === 'start' && (
         <FormDialog title={t(`Start ${open.item.name}?`, `Jalankan ${open.item.name}?`)} submit={t('Start', 'Jalankan')} onClose={close} onSubmit={() => api('POST', `/proxies/${open.item.id}/start`, { approve: true })}>

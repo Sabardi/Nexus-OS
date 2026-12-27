@@ -6,10 +6,12 @@ import { useSession } from '../session';
 import type { SettingsView } from '../types';
 import { Badge, Button, Field, FormDialog, LoadError, PageHead, useAction, type Tone } from '../ui';
 import { Capabilities } from './Nodes';
+import { DisableTwoStep, EnableTwoStep } from './TwoStep';
 
 export function Settings() {
   const { t, tr } = useI18n();
-  const { can } = useSession();
+  const { can, user, reload } = useSession();
+  const [twoStep, setTwoStep] = useState(false);
   const { data, error, refresh } = useData<SettingsView>('/settings');
   const { busy, run, toast } = useAction(refresh);
   const [form, setForm] = useState<SettingsView['settings'] | null>(null);
@@ -32,6 +34,7 @@ export function Settings() {
   return (
     <>
       <PageHead title={t('Settings', 'Pengaturan')} lead={t('How this NEXUS works, and what it can do on this computer.', 'Cara kerja NEXUS ini, dan kemampuannya di komputer ini.')}>
+        <Button onClick={() => setTwoStep(true)}>{user.mfa_enabled ? t('Two-step sign-in: on', 'Masuk dua langkah: aktif') : t('Turn on two-step sign-in', 'Aktifkan masuk dua langkah')}</Button>
         <Button onClick={() => setPassword(true)}>{t('Change my password', 'Ganti kata sandi saya')}</Button>
       </PageHead>
       <div className="split">
@@ -61,6 +64,7 @@ export function Settings() {
           <ul className="feed">{data.identity.map((item) => <li key={item.id}><Badge tone={support[item.support]![0]}>{support[item.support]![1]}</Badge><p><b>{names[item.id]}</b><small>{tr(item.detail)}</small></p></li>)}</ul>
         </section>
       </div>
+      {twoStep && (user.mfa_enabled ? <DisableTwoStep onClose={() => { setTwoStep(false); void reload(); }} /> : <EnableTwoStep onClose={() => { setTwoStep(false); void reload(); }} />)}
       {password && <OwnPassword onClose={() => setPassword(false)} />}
     </>
   );

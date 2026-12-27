@@ -6,6 +6,7 @@ use chrono::Utc;
 use ed25519_dalek::SigningKey;
 use nexus_agent::{
     actions::Action,
+    capabilities::{self, Status},
     protocol::{
         generate_key, key_from_hex, public_hex, valid_public_key, EnrollRequest, EnrollResponse, Heartbeat,
         HeartbeatReply, RequestProof, SignedCommand, HEARTBEAT_PATH, MAX_SKEW_S,
@@ -100,17 +101,32 @@ impl App {
         }
         let commands = store::nodes::take_commands(&self.db, &node.id)?
             .into_iter()
-            .filter_map(|(id, action)| {
-                Action::parse(&action).map(|action| SignedCommand::new(&self.nodes.key, &id, &node.id, action))
+            .filter_map(|(id, action, target)| {
+                Action::parse(&action).map(|action| SignedCommand::new(&self.nodes.key, &id, &node.id, action, target))
             })
             .collect();
         Ok(Some(HeartbeatReply { commands }))
     }
 
-    pub fn queue_node_command(&self, actor: &str, node_id: &str, action: &str) -> Result<store::nodes::NodeCommand> {
+    pub fn queue_node_command(
+        &self,
+        actor: &str,
+        node_id: &str,
+        action: &str,
+        target: Option<&str>,
+    ) -> Result<store::nodes::NodeCommand> {
         let action = Action::parse(action).ok_or_else(|| Error::invalid("unknown node command"))?;
         let node = store::nodes::get(&self.db, node_id)?;
-        let command = store::nodes::queue_command(&self.db, node_id, action.as_str(), actor)?;
+        let allowed = node.capabilities.as_array().is_some_and(|all| {
+            all.iter().any(|c| c["id"] == capabilities::REMOTE_CONTROL && c["status"] == json!(Status::Supported))
+        });
+        if action.needs_permission() && !allowed {
+            return Err(Error::invalid("remote control is not allowed on that computer; its owner can allow it there"));
+        }
+        if action.needs_target() != target.is_some() {
+            return Err(Error::invalid("the command names no profile or proxy"));
+        }
+        let command = store::nodes::queue_command(&self.db, node_id, action.as_str(), target, actor)?;
         audit::record(&self.db, actor, "node.command", &node.name, Outcome::Success, action.as_str())?;
         Ok(command)
     }

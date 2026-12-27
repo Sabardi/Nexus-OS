@@ -17,18 +17,22 @@ use super::{ApiResult, AppState, Body, Session};
 
 pub async fn overview(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::View)?;
-    let nodes = store::nodes::list(&app.db)?;
-    let can_audit = session.user.role.allows(Permission::ViewAudit);
+    let restricted = session.user.is_restricted();
+    let nodes = if restricted { Vec::new() } else { store::nodes::list(&app.db)? };
+    let profiles = session.profiles(&app)?;
+    let running = app.profiles.running();
+    let proxies = session.proxies(&app)?;
+    let can_audit = session.user.allows(Permission::ViewAudit);
     let activity = if can_audit { Some(audit::list(&app.db, "", None, 8)?) } else { None };
     Ok(Json(json!({
-        "environments": store::environments::list(&app.db)?.len(),
-        "profiles": store::profiles::list(&app.db, None)?.len(),
-        "profiles_running": app.profiles.running().len(),
-        "proxies": store::proxies::list(&app.db)?.len(),
-        "proxies_running": app.proxies.running_count(),
+        "environments": session.environments(&app)?.len(),
+        "profiles": profiles.len(),
+        "profiles_running": running.iter().filter(|(id, _)| profiles.iter().any(|p| p.id == *id)).count(),
+        "proxies": proxies.len(),
+        "proxies_running": proxies.iter().filter(|proxy| app.proxies.is_running(&proxy.id)).count(),
         "nodes": nodes.len(),
         "nodes_online": nodes.iter().filter(|node| node.online).count(),
-        "runs_active": app.automation.active_count(),
+        "runs_active": if restricted { 0 } else { app.automation.active_count() },
         "history": app.monitor.history(),
         "api": app.monitor.api(),
         "activity": activity,
@@ -71,12 +75,18 @@ pub async fn verify_audit(State(app): AppState, session: Session) -> ApiResult<J
 
 pub async fn notifications(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::View)?;
+    // Alerts name things of every environment.
+    if session.user.is_restricted() {
+        return Ok(Json(json!([])));
+    }
     Ok(Json(json!(store::notifications::list(&app.db, 50)?)))
 }
 
 pub async fn read_notifications(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::RunProfiles)?;
-    store::notifications::mark_all_read(&app.db)?;
+    if !session.user.is_restricted() {
+        store::notifications::mark_all_read(&app.db)?;
+    }
     Ok(Json(json!({})))
 }
 

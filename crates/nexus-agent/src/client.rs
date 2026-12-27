@@ -3,7 +3,8 @@
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
-    time::Duration,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 use nexus_core::{
@@ -14,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
-    capabilities,
+    actions::Host,
+    capabilities::{self, Capability, Status},
     metrics::Collector,
     protocol::{
         generate_key, key_from_hex, public_hex, CommandResult, EnrollRequest, EnrollResponse, Heartbeat,
@@ -24,6 +26,9 @@ use crate::{
 };
 
 const INTERVAL: Duration = Duration::from_secs(10);
+/// Report more often for a while after a command, so that the next one is quick.
+const BUSY_INTERVAL: Duration = Duration::from_secs(2);
+const BUSY_TIME: Duration = Duration::from_secs(120);
 const MAX_BACKOFF: Duration = Duration::from_secs(300);
 const REMEMBERED_COMMANDS: usize = 256;
 
@@ -38,6 +43,20 @@ struct Identity {
 
 fn identity_path(data_dir: &Path) -> PathBuf {
     data_dir.join("agent.key.json")
+}
+
+/// Address of the controller this computer is enrolled with.
+pub fn controller(data_dir: &Path) -> Option<String> {
+    let text = std::fs::read(identity_path(data_dir)).ok()?;
+    serde_json::from_slice::<Identity>(&text).ok().map(|identity| identity.controller)
+}
+
+/// Remove the identity, so that this computer can no longer report.
+pub fn forget(data_dir: &Path) -> Result<()> {
+    match std::fs::remove_file(identity_path(data_dir)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 fn http_client(ca_file: Option<&Path>) -> Result<reqwest::Client> {
@@ -120,7 +139,7 @@ pub fn current_capabilities() -> Value {
 
 /// Report to the controller until the process ends. Network failures are
 /// retried with growing pauses; a revoked node stops with an error.
-pub async fn run(data_dir: &Path) -> Result<()> {
+pub async fn run(data_dir: &Path, host: Arc<dyn Host>) -> Result<()> {
     let text = std::fs::read(identity_path(data_dir))
         .map_err(|_| Error::invalid("this computer is not enrolled; run `nexus agent enroll` first"))?;
     let identity: Identity = serde_json::from_slice(&text)?;
@@ -132,19 +151,24 @@ pub async fn run(data_dir: &Path) -> Result<()> {
     let mut results = Vec::new();
     let mut seen = VecDeque::new();
     let mut pause = INTERVAL;
+    let mut busy_until = Instant::now();
     tracing::info!("agent connected to {} as node {}", identity.controller, identity.node_id);
     loop {
         let heartbeat = Heartbeat {
             agent_version: VERSION.into(),
-            capabilities: capabilities.clone(),
+            capabilities: with_control(&capabilities, host.allows_control()),
             metrics: collector.sample(),
             results: std::mem::take(&mut results),
         };
         match send(&client, &identity, &key, &heartbeat).await {
             Ok(reply) => {
-                pause = INTERVAL;
+                host.reported(None);
+                if !reply.commands.is_empty() {
+                    busy_until = Instant::now() + BUSY_TIME;
+                }
+                pause = if Instant::now() < busy_until { BUSY_INTERVAL } else { INTERVAL };
                 for command in &reply.commands {
-                    if let Some(result) = execute(command, &identity, &mut seen).await {
+                    if let Some(result) = execute(command, &identity, &mut seen, host.as_ref()).await {
                         results.push(result);
                     }
                 }
@@ -156,13 +180,23 @@ pub async fn run(data_dir: &Path) -> Result<()> {
                 return Err(Error::invalid("the controller no longer accepts this node; enroll it again"));
             }
             Err(SendError::Temporary(message)) => {
+                host.reported(Some(&message));
                 results = heartbeat.results;
-                pause = (pause * 2).min(MAX_BACKOFF);
+                pause = (pause * 2).clamp(INTERVAL, MAX_BACKOFF);
                 tracing::warn!("controller unavailable, next try in {} s: {message}", pause.as_secs());
             }
         }
         tokio::time::sleep(pause).await;
     }
+}
+
+/// Tell the controller whether it may start and stop things here.
+fn with_control(capabilities: &Value, allowed: bool) -> Value {
+    let mut all = capabilities.as_array().cloned().unwrap_or_default();
+    let status = if allowed { Status::Supported } else { Status::Unsupported };
+    let detail = if allowed { "Allowed by its owner" } else { "Not allowed by its owner" };
+    all.push(json!(Capability { id: capabilities::REMOTE_CONTROL, status, detail: detail.into() }));
+    Value::Array(all)
 }
 
 enum SendError {
@@ -194,7 +228,12 @@ async fn send(
     response.error_for_status().map_err(temporary)?.json().await.map_err(temporary)
 }
 
-async fn execute(command: &SignedCommand, identity: &Identity, seen: &mut VecDeque<String>) -> Option<CommandResult> {
+async fn execute(
+    command: &SignedCommand,
+    identity: &Identity,
+    seen: &mut VecDeque<String>,
+    host: &dyn Host,
+) -> Option<CommandResult> {
     let command = match command.open(&identity.controller_key, &identity.node_id) {
         Ok(command) => command,
         Err(reason) => {
@@ -211,9 +250,16 @@ async fn execute(command: &SignedCommand, identity: &Identity, seen: &mut VecDeq
         seen.pop_front();
     }
     tracing::info!("running command {}", command.action.as_str());
-    let output = tokio::task::spawn_blocking(move || command.action.run())
-        .await
-        .unwrap_or_else(|_| Err("the command failed unexpectedly".into()));
+    let action = command.action;
+    let output = if !action.needs_permission() {
+        tokio::task::spawn_blocking(move || action.report())
+            .await
+            .unwrap_or_else(|_| Err("the command failed unexpectedly".into()))
+    } else if host.allows_control() {
+        host.control(action, command.target).await
+    } else {
+        Err("remote control is not allowed on this computer".into())
+    };
     Some(match output {
         Ok(output) => CommandResult { id: command.id, ok: true, output },
         Err(error) => CommandResult { id: command.id, ok: false, output: json!({ "error": error }) },

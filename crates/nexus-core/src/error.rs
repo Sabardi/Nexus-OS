@@ -11,6 +11,8 @@ pub enum ErrorKind {
     Forbidden,
     /// The action needs an explicit confirmation from the user first.
     ApprovalRequired,
+    /// The password was right, and the second step is still missing.
+    MfaRequired,
     Unsupported,
     Internal,
 }
@@ -24,13 +26,14 @@ impl ErrorKind {
             Self::Unauthorized => "unauthorized",
             Self::Forbidden => "forbidden",
             Self::ApprovalRequired => "approval_required",
+            Self::MfaRequired => "mfa_required",
             Self::Unsupported => "unsupported",
             Self::Internal => "internal",
         }
     }
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 #[error("{message}")]
 pub struct Error {
     pub kind: ErrorKind,

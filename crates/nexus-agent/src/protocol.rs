@@ -58,6 +58,9 @@ pub struct Command {
     pub id: String,
     pub node_id: String,
     pub action: Action,
+    /// The profile or proxy that the action is about.
+    #[serde(default)]
+    pub target: Option<String>,
     pub expires_at: DateTime<Utc>,
 }
 
@@ -135,11 +138,12 @@ impl RequestProof {
 }
 
 impl SignedCommand {
-    pub fn new(key: &SigningKey, id: &str, node_id: &str, action: Action) -> Self {
+    pub fn new(key: &SigningKey, id: &str, node_id: &str, action: Action, target: Option<String>) -> Self {
         let command = Command {
             id: id.into(),
             node_id: node_id.into(),
             action,
+            target,
             expires_at: Utc::now() + Duration::seconds(MAX_SKEW_S * 2),
         };
         let payload = serde_json::to_string(&command).unwrap_or_default();
@@ -170,7 +174,7 @@ mod tests {
     #[test]
     fn commands_are_bound_to_key_and_node() {
         let key = generate_key();
-        let command = SignedCommand::new(&key, "c1", "n1", Action::Ping);
+        let command = SignedCommand::new(&key, "c1", "n1", Action::Ping, None);
         assert_eq!(command.open(&public_hex(&key), "n1").unwrap().action, Action::Ping);
         assert!(command.open(&public_hex(&key), "n2").is_err());
         assert!(command.open(&public_hex(&generate_key()), "n1").is_err());

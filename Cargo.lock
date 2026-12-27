@@ -831,6 +831,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "hmac"
+version = "0.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+dependencies = [
+ "digest 0.10.7",
+]
+
+[[package]]
 name = "http"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1291,6 +1300,7 @@ version = "0.2.0"
 dependencies = [
  "axum",
  "axum-server",
+ "base64 0.22.1",
  "chrono",
  "ed25519-dalek",
  "hex",
@@ -1298,6 +1308,7 @@ dependencies = [
  "nexus-browser",
  "nexus-core",
  "nexus-net",
+ "qrcode",
  "reqwest",
  "rust-embed",
  "rustls",
@@ -1318,10 +1329,12 @@ dependencies = [
  "chacha20poly1305",
  "chrono",
  "hex",
+ "hmac",
  "rand 0.8.8",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "tempfile",
  "thiserror",
@@ -1337,6 +1350,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "nexus-core",
+ "rcgen",
  "reqwest",
  "rustls",
  "serde",
@@ -1344,6 +1358,7 @@ dependencies = [
  "sha2 0.10.9",
  "sysinfo",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tracing",
 ]
@@ -1538,6 +1553,12 @@ checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "quote"

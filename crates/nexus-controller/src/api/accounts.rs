@@ -20,6 +20,8 @@ use crate::App;
 pub struct Credentials {
     username: String,
     password: Sensitive,
+    /// Second step, if the account uses one.
+    code: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -42,7 +44,7 @@ pub async fn status(State(app): AppState, headers: HeaderMap) -> ApiResult<Json<
         "app": "nexus-os",
         "version": env!("CARGO_PKG_VERSION"),
         "setup_required": app.setup_token().is_some(),
-        "permissions": user.as_ref().map(|user| user.role.permissions()),
+        "permissions": user.as_ref().map(|user| user.permissions()),
         "user": user,
     })))
 }
@@ -63,15 +65,22 @@ pub async fn setup(State(app): AppState, Body(input): Body<Setup>) -> ApiResult<
 
 pub async fn login(State(app): AppState, Body(input): Body<Credentials>) -> ApiResult<impl IntoResponse> {
     // Password hashing is deliberately slow, so it must not block other requests.
-    let accounts = app.accounts.clone();
+    let worker = app.clone();
     let username = input.username.clone();
-    let result = tokio::task::spawn_blocking(move || accounts.login(&input.username, &input.password))
-        .await
-        .map_err(|_| Error::internal("sign-in failed"))?;
+    let result =
+        tokio::task::spawn_blocking(move || worker.sign_in(&input.username, &input.password, input.code.as_deref()))
+            .await
+            .map_err(|_| Error::internal("sign-in failed"))?;
+    if let Err(error) = &result {
+        if error.kind == ErrorKind::MfaRequired {
+            // Not finished yet, so neither a success nor a failure.
+            return Err(error.clone().into());
+        }
+    }
     // Names that are not accounts are not recorded: people type passwords into the wrong field.
     let known = app.accounts.list()?.iter().any(|user| user.username.eq_ignore_ascii_case(&username));
     let actor = if known { username.as_str() } else { "unknown" };
-    let (_, token) = app.audited(actor, "account.login", actor, result)?;
+    let token = app.audited(actor, "account.login", actor, result)?;
     Ok((cookie(&app, &token, app.config.security.session_hours * 3600), Json(json!({}))))
 }
 
@@ -161,4 +170,72 @@ pub async fn reset_password(
     let name = app.accounts.get(&id)?.username;
     app.audited(session.name(), "user.reset_password", &name, app.accounts.set_password(&id, &input.password))?;
     Ok(Json(json!({})))
+}
+
+/// The QR code as rows of `1` (dark) and `0`, which the dashboard draws.
+fn qr_rows(text: &str) -> Result<Vec<String>, Error> {
+    let code = qrcode::QrCode::new(text).map_err(|_| Error::internal("the QR code cannot be drawn"))?;
+    let dark = |color: &qrcode::Color| if *color == qrcode::Color::Dark { '1' } else { '0' };
+    Ok(code.to_colors().chunks(code.width()).map(|row| row.iter().map(dark).collect()).collect())
+}
+
+pub async fn start_mfa(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
+    let secret = app.start_mfa(&session.user)?;
+    let qr = qr_rows(&nexus_core::mfa::enrollment_url(session.name(), &secret))?;
+    Ok(Json(json!({ "secret": secret, "qr": qr })))
+}
+
+#[derive(Deserialize)]
+pub struct Code {
+    code: String,
+}
+
+pub async fn enable_mfa(State(app): AppState, session: Session, Body(input): Body<Code>) -> ApiResult<Json<Value>> {
+    let enabled = app.enable_mfa(&session.user, &input.code);
+    let codes = app.audited(session.name(), "account.mfa_on", session.name(), enabled)?;
+    Ok(Json(json!({ "recovery_codes": codes })))
+}
+
+#[derive(Deserialize)]
+pub struct Confirmation {
+    password: Sensitive,
+}
+
+pub async fn disable_mfa(
+    State(app): AppState,
+    session: Session,
+    Body(input): Body<Confirmation>,
+) -> ApiResult<Json<Value>> {
+    if !app.accounts.check_password(&session.user.id, &input.password)? {
+        return Err(Error::invalid("the current password is wrong").into());
+    }
+    let disabled = app.accounts.disable_mfa(&session.user.id);
+    app.audited(session.name(), "account.mfa_off", session.name(), disabled)?;
+    Ok(Json(json!({})))
+}
+
+/// For a person who lost both the phone and the recovery codes.
+pub async fn reset_mfa(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    session.require(&app, Permission::ManageUsers)?;
+    let name = app.accounts.get(&id)?.username;
+    app.audited(session.name(), "user.reset_mfa", &name, app.accounts.disable_mfa(&id))?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+pub struct Share {
+    /// `null` gives access to all environments, also future ones.
+    environments: Option<Vec<String>>,
+}
+
+pub async fn share(
+    State(app): AppState,
+    session: Session,
+    Path(id): Path<String>,
+    Body(input): Body<Share>,
+) -> ApiResult<Json<Value>> {
+    session.require(&app, Permission::ManageUsers)?;
+    let name = app.accounts.get(&id)?.username;
+    let shared = app.accounts.share(&id, input.environments.as_deref());
+    Ok(Json(json!(app.audited(session.name(), "user.share", &name, shared)?)))
 }

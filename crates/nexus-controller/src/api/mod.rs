@@ -11,7 +11,7 @@ mod profiles;
 mod proxies;
 mod system;
 
-use std::{sync::Arc, time::Instant};
+use std::{collections::HashSet, sync::Arc, time::Instant};
 
 use axum::{
     extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State},
@@ -21,7 +21,12 @@ use axum::{
     routing::{get, post, put},
     Json, Router,
 };
-use nexus_core::{auth::User, rbac::Permission, Error, ErrorKind};
+use nexus_core::{
+    auth::User,
+    rbac::Permission,
+    store::{self, environments::Environment, profiles::Profile, proxies::Proxy},
+    Error, ErrorKind,
+};
 use serde_json::json;
 
 use crate::App;
@@ -46,7 +51,7 @@ impl IntoResponse for ApiError {
             ErrorKind::NotFound => StatusCode::NOT_FOUND,
             ErrorKind::Invalid => StatusCode::UNPROCESSABLE_ENTITY,
             ErrorKind::Conflict => StatusCode::CONFLICT,
-            ErrorKind::Unauthorized => StatusCode::UNAUTHORIZED,
+            ErrorKind::Unauthorized | ErrorKind::MfaRequired => StatusCode::UNAUTHORIZED,
             ErrorKind::Forbidden => StatusCode::FORBIDDEN,
             ErrorKind::ApprovalRequired => StatusCode::PRECONDITION_REQUIRED,
             ErrorKind::Unsupported => StatusCode::NOT_IMPLEMENTED,
@@ -78,11 +83,61 @@ pub struct Session {
 
 impl Session {
     pub fn require(&self, app: &App, permission: Permission) -> ApiResult<()> {
-        if self.user.role.allows(permission) {
+        if self.user.allows(permission) {
             return Ok(());
         }
         app.audit_denied(&self.user, &format!("{permission:?}"))?;
         Err(Error::new(ErrorKind::Forbidden, "your role does not allow this").into())
+    }
+
+    /// Things that were not shared with a person do not exist for them.
+    pub fn profile(&self, app: &App, id: &str) -> ApiResult<Profile> {
+        let profile = store::profiles::get(&app.db, id)?;
+        if !self.user.sees_environment(&profile.environment_id) {
+            return Err(Error::not_found("profile").into());
+        }
+        Ok(profile)
+    }
+
+    pub fn profiles(&self, app: &App) -> ApiResult<Vec<Profile>> {
+        let mut profiles = store::profiles::list(&app.db, None)?;
+        profiles.retain(|profile| self.user.sees_environment(&profile.environment_id));
+        Ok(profiles)
+    }
+
+    pub fn environment(&self, app: &App, id: &str) -> ApiResult<Environment> {
+        if !self.user.sees_environment(id) {
+            return Err(Error::not_found("environment").into());
+        }
+        Ok(store::environments::get(&app.db, id)?)
+    }
+
+    pub fn environments(&self, app: &App) -> ApiResult<Vec<Environment>> {
+        let mut environments = store::environments::list(&app.db)?;
+        environments.retain(|environment| self.user.sees_environment(&environment.id));
+        Ok(environments)
+    }
+
+    /// Proxies, limited to those that the person's environments use.
+    pub fn proxies(&self, app: &App) -> ApiResult<Vec<Proxy>> {
+        let mut proxies = store::proxies::list(&app.db)?;
+        if self.user.is_restricted() {
+            let environments = self.environments(app)?;
+            let profiles = self.profiles(app)?;
+            let used: HashSet<&String> = environments
+                .iter()
+                .flat_map(|e| [&e.proxy_id, &e.failover_proxy_id])
+                .chain(profiles.iter().map(|p| &p.proxy_id))
+                .flatten()
+                .collect();
+            proxies.retain(|proxy| used.contains(&proxy.id));
+        }
+        Ok(proxies)
+    }
+
+    pub fn proxy(&self, app: &App, id: &str) -> ApiResult<Proxy> {
+        let mut proxies = self.proxies(app)?.into_iter();
+        Ok(proxies.find(|proxy| proxy.id == id).ok_or_else(|| Error::not_found("proxy"))?)
     }
 
     pub fn name(&self) -> &str {
@@ -115,9 +170,14 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/login", post(accounts::login))
         .route("/logout", post(accounts::logout))
         .route("/me/password", post(accounts::change_password))
+        .route("/me/mfa/start", post(accounts::start_mfa))
+        .route("/me/mfa/enable", post(accounts::enable_mfa))
+        .route("/me/mfa/disable", post(accounts::disable_mfa))
         .route("/users", get(accounts::list).post(accounts::create))
         .route("/users/{id}", put(accounts::update).delete(accounts::delete))
         .route("/users/{id}/password", post(accounts::reset_password))
+        .route("/users/{id}/environments", put(accounts::share))
+        .route("/users/{id}/mfa", axum::routing::delete(accounts::reset_mfa))
         .route("/overview", get(system::overview))
         .route("/environments", get(environments::list).post(environments::create))
         .route("/environments/import", post(environments::import))
@@ -127,6 +187,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/environments/{id}/clone", post(environments::clone))
         .route("/environments/{id}/export", get(environments::export))
         .route("/profiles", get(profiles::list).post(profiles::create))
+        .route("/profiles/bulk", post(profiles::create_many))
         .route("/profiles/{id}", put(profiles::update).delete(profiles::delete))
         .route("/profiles/{id}/start", post(profiles::start))
         .route("/profiles/{id}/stop", post(profiles::stop))
@@ -134,6 +195,9 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/profiles/{id}/backups", get(profiles::backups).post(profiles::backup))
         .route("/profiles/{id}/restore", post(profiles::restore))
         .route("/proxies", get(proxies::list).post(proxies::create))
+        .route("/proxies/share", get(proxies::public_address).post(proxies::share))
+        .route("/proxies/connect", post(proxies::connect))
+        .route("/proxies/{id}/code", post(proxies::code))
         .route("/proxies/{id}", put(proxies::update).delete(proxies::delete))
         .route("/proxies/{id}/start", post(proxies::start))
         .route("/proxies/{id}/stop", post(proxies::stop))
@@ -143,6 +207,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/ips/{id}/verify", post(proxies::verify_ip))
         .route("/nodes", get(nodes::list))
         .route("/nodes/token", post(nodes::token))
+        .route("/membership", get(nodes::membership).post(nodes::join).delete(nodes::leave))
+        .route("/membership/remote-control", post(nodes::remote_control))
         .route("/nodes/{id}", axum::routing::delete(nodes::delete))
         .route("/nodes/{id}/commands", get(nodes::commands).post(nodes::command))
         .route("/automation/tasks", get(automation::list).post(automation::create))

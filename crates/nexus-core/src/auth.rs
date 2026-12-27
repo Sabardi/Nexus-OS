@@ -13,8 +13,8 @@ use crate::{
     config::SecurityConfig,
     db::Db,
     new_id, now,
-    rbac::Role,
-    secrets::{random_token, Sensitive},
+    rbac::{Permission, Role},
+    secrets::{random_token, SecretStore, Sensitive},
     to_timestamp, Error, ErrorKind, Result,
 };
 
@@ -26,9 +26,14 @@ pub struct User {
     pub disabled: bool,
     pub created_at: String,
     pub last_login_at: Option<String>,
+    pub mfa_enabled: bool,
+    /// Sees only the environments in `environments`. Ignored for administrators.
+    pub restricted: bool,
+    pub environments: Vec<String>,
 }
 
-const USER_COLUMNS: &str = "id, username, role, disabled, created_at, last_login_at";
+const USER_COLUMNS: &str = "id, username, role, disabled, created_at, last_login_at, mfa_enabled, restricted,
+    (SELECT group_concat(environment_id) FROM environment_access WHERE user_id = users.id)";
 
 fn read_user(row: &Row) -> rusqlite::Result<User> {
     let role: String = row.get(2)?;
@@ -39,7 +44,33 @@ fn read_user(row: &Row) -> rusqlite::Result<User> {
         disabled: row.get(3)?,
         created_at: row.get(4)?,
         last_login_at: row.get(5)?,
+        mfa_enabled: row.get(6)?,
+        restricted: row.get(7)?,
+        environments: row
+            .get::<_, Option<String>>(8)?
+            .map(|ids| ids.split(',').map(str::to_owned).collect())
+            .unwrap_or_default(),
     })
+}
+
+impl User {
+    /// Whether this person may only use the environments shared with them.
+    pub fn is_restricted(&self) -> bool {
+        self.restricted && self.role < Role::Administrator
+    }
+
+    pub fn allows(&self, permission: Permission) -> bool {
+        // Network details belong to the whole computer, not to one environment.
+        self.role.allows(permission) && !(self.is_restricted() && permission == Permission::InspectNetwork)
+    }
+
+    pub fn permissions(&self) -> Vec<Permission> {
+        Permission::ALL.into_iter().filter(|permission| self.allows(*permission)).collect()
+    }
+
+    pub fn sees_environment(&self, id: &str) -> bool {
+        !self.is_restricted() || self.environments.iter().any(|shared| shared == id)
+    }
 }
 
 pub fn token_hash(token: &str) -> String {
@@ -144,6 +175,26 @@ impl Accounts {
         self.get(id)
     }
 
+    /// Set which environments an account can use. `None` means all of them.
+    pub fn share(&self, id: &str, environments: Option<&[String]>) -> Result<User> {
+        self.db.transaction(|tx| {
+            let changed =
+                tx.execute("UPDATE users SET restricted = ?2 WHERE id = ?1", params![id, environments.is_some()])?;
+            if changed == 0 {
+                return Err(Error::not_found("user"));
+            }
+            tx.execute("DELETE FROM environment_access WHERE user_id = ?1", [id])?;
+            for environment in environments.unwrap_or_default() {
+                tx.execute(
+                    "INSERT OR IGNORE INTO environment_access (user_id, environment_id) VALUES (?1, ?2)",
+                    [id, environment],
+                )?;
+            }
+            Ok(())
+        })?;
+        self.get(id)
+    }
+
     pub fn delete(&self, id: &str) -> Result<()> {
         self.db.transaction(|tx| {
             if tx.execute("DELETE FROM users WHERE id = ?1", [id])? == 0 {
@@ -175,8 +226,8 @@ impl Accounts {
         Ok(verify_password(password, &hash))
     }
 
-    /// Verify credentials and open a session. Returns the session token.
-    pub fn login(&self, username: &str, password: &Sensitive) -> Result<(User, String)> {
+    /// Verify a name and password. The caller finishes with [`Accounts::complete_login`].
+    pub fn check_credentials(&self, username: &str, password: &Sensitive) -> Result<User> {
         let rejected = || Error::new(ErrorKind::Unauthorized, "wrong username or password");
         let row: Option<(String, String, bool, Option<String>)> = self
             .db
@@ -196,25 +247,75 @@ impl Accounts {
             return Err(Error::new(ErrorKind::Unauthorized, "too many failed attempts; try again later"));
         }
         if !verify_password(password, &hash) {
-            let until = to_timestamp(Utc::now() + Duration::minutes(self.policy.lockout_minutes));
-            self.db.lock().execute(
-                "UPDATE users SET
-                   locked_until = CASE WHEN failed_logins + 1 >= ?2 THEN ?3 ELSE NULL END,
-                   failed_logins = CASE WHEN failed_logins + 1 >= ?2 THEN 0 ELSE failed_logins + 1 END
-                 WHERE id = ?1",
-                params![id, self.policy.max_failed_logins, until],
-            )?;
+            self.record_failure(&id)?;
             return Err(rejected());
         }
         if disabled {
             return Err(rejected());
         }
+        self.get(&id)
+    }
+
+    /// Count a wrong password or code, and lock the account after too many.
+    pub fn record_failure(&self, id: &str) -> Result<()> {
+        let until = to_timestamp(Utc::now() + Duration::minutes(self.policy.lockout_minutes));
+        self.db.lock().execute(
+            "UPDATE users SET
+               locked_until = CASE WHEN failed_logins + 1 >= ?2 THEN ?3 ELSE NULL END,
+               failed_logins = CASE WHEN failed_logins + 1 >= ?2 THEN 0 ELSE failed_logins + 1 END
+             WHERE id = ?1",
+            params![id, self.policy.max_failed_logins, until],
+        )?;
+        Ok(())
+    }
+
+    /// Open a session after every check has passed. Returns the session token.
+    pub fn complete_login(&self, id: &str) -> Result<String> {
         self.db.lock().execute(
             "UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = ?2 WHERE id = ?1",
             params![id, now()],
         )?;
-        let token = self.open_session(&id)?;
-        Ok((self.get(&id)?, token))
+        self.open_session(id)
+    }
+
+    /// Accept a time step only once and only forwards. False if it was used.
+    pub fn use_mfa_step(&self, id: &str, step: i64) -> Result<bool> {
+        let changed = self
+            .db
+            .lock()
+            .execute("UPDATE users SET mfa_last_step = ?2 WHERE id = ?1 AND mfa_last_step < ?2", params![id, step])?;
+        Ok(changed == 1)
+    }
+
+    pub fn use_recovery_code(&self, id: &str, code: &str) -> Result<bool> {
+        let used = self
+            .db
+            .lock()
+            .execute("DELETE FROM recovery_codes WHERE user_id = ?1 AND code_hash = ?2", [id, &token_hash(code)])?;
+        Ok(used == 1)
+    }
+
+    pub fn enable_mfa(&self, id: &str, step: i64, recovery_codes: &[String]) -> Result<()> {
+        self.db.transaction(|tx| {
+            tx.execute("DELETE FROM recovery_codes WHERE user_id = ?1", [id])?;
+            for code in recovery_codes {
+                tx.execute("INSERT INTO recovery_codes (code_hash, user_id) VALUES (?1, ?2)", [&token_hash(code), id])?;
+            }
+            tx.execute("UPDATE users SET mfa_enabled = 1, mfa_last_step = ?2 WHERE id = ?1", params![id, step])?;
+            Ok(())
+        })
+    }
+
+    /// Switch the second step off and forget its secret and recovery codes.
+    pub fn disable_mfa(&self, id: &str) -> Result<()> {
+        self.db.transaction(|tx| {
+            if tx.execute("UPDATE users SET mfa_enabled = 0 WHERE id = ?1", [id])? == 0 {
+                return Err(Error::not_found("user"));
+            }
+            tx.execute("DELETE FROM recovery_codes WHERE user_id = ?1", [id])?;
+            tx.execute("DELETE FROM secrets WHERE id = ?1", [SecretStore::mfa_id(id)])?;
+            Ok(())
+        })
     }
 
     pub fn open_session(&self, user_id: &str) -> Result<String> {
@@ -262,6 +363,12 @@ fn require_an_owner(tx: &rusqlite::Transaction) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn login(accounts: &Accounts, username: &str, password: &Sensitive) -> Result<(User, String)> {
+        let user = accounts.check_credentials(username, password)?;
+        let token = accounts.complete_login(&user.id)?;
+        Ok((user, token))
+    }
+
     fn accounts() -> Accounts {
         Accounts::new(Db::in_memory().unwrap(), SecurityConfig { max_failed_logins: 2, ..Default::default() })
     }
@@ -275,7 +382,7 @@ mod tests {
         let accounts = accounts();
         accounts.create_first_owner("sabarin", &secret("correct horse")).unwrap();
         assert!(accounts.create_first_owner("other", &secret("correct horse")).is_err());
-        let (user, token) = accounts.login("SABARIN", &secret("correct horse")).unwrap();
+        let (user, token) = login(&accounts, "SABARIN", &secret("correct horse")).unwrap();
         assert_eq!(accounts.authenticate(&token).unwrap().id, user.id);
         accounts.logout(&token).unwrap();
         assert!(accounts.authenticate(&token).is_err());
@@ -286,12 +393,12 @@ mod tests {
         let accounts = accounts();
         let user = accounts.create_first_owner("owner", &secret("correct horse")).unwrap();
         for _ in 0..2 {
-            assert!(accounts.login("owner", &secret("wrong password")).is_err());
+            assert!(login(&accounts, "owner", &secret("wrong password")).is_err());
         }
-        let error = accounts.login("owner", &secret("correct horse")).unwrap_err();
+        let error = login(&accounts, "owner", &secret("correct horse")).unwrap_err();
         assert!(error.message.contains("too many"));
         accounts.set_password(&user.id, &secret("another horse")).unwrap();
-        accounts.login("owner", &secret("another horse")).unwrap();
+        login(&accounts, "owner", &secret("another horse")).unwrap();
     }
 
     #[test]
@@ -305,7 +412,7 @@ mod tests {
         let token = accounts.open_session(&viewer.id).unwrap();
         accounts.update(&viewer.id, Role::Viewer, true).unwrap();
         assert!(accounts.authenticate(&token).is_err());
-        assert!(accounts.login("viewer", &secret("correct horse")).is_err());
+        assert!(login(&accounts, "viewer", &secret("correct horse")).is_err());
     }
 
     #[test]

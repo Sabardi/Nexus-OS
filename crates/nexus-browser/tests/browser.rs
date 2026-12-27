@@ -69,6 +69,7 @@ async fn gateway(route: Route) -> ProxyHandle {
         listen: "127.0.0.1:0".parse().unwrap(),
         accept: Accept::Http,
         auth: None,
+        tls: None,
         route,
         max_connections: 64,
         connect_timeout: Duration::from_secs(5),

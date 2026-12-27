@@ -180,6 +180,9 @@ pub struct BackupFile {
     pub size: u64,
 }
 
+/// Most profiles that can be created in one step.
+const MAX_BULK: usize = 200;
+
 impl App {
     pub fn profile_dir(&self, id: &str) -> PathBuf {
         self.dir("profiles").join(id)
@@ -242,6 +245,7 @@ impl App {
                         listen: ([127, 0, 0, 1], 0).into(),
                         accept: Accept::Http,
                         auth: None,
+                        tls: None,
                         route: Route::Upstreams(upstreams),
                         max_connections: 1024,
                         connect_timeout: Duration::from_secs(30),
@@ -296,31 +300,74 @@ impl App {
         copy_data: bool,
     ) -> Result<Profile> {
         let source = store::profiles::get(&self.db, id)?;
-        let mut input = ProfileInput {
+        let input = ProfileInput {
             environment_id: environment_id.unwrap_or(&source.environment_id).to_owned(),
             name: name.to_owned(),
             proxy_id: source.proxy_id,
             settings: source.settings,
             notes: source.notes,
+            tags: source.tags,
         };
+        self.create_profile(input, copy_data.then_some(id)).await
+    }
+
+    /// Create a profile, optionally with a copy of the browser data of another
+    /// one: logins, cookies and extensions.
+    pub async fn create_profile(&self, mut input: ProfileInput, copy_from: Option<&str>) -> Result<Profile> {
         input.validate()?;
-        let reservation = copy_data.then(|| self.profiles.reserve(id, "copying")).transpose()?;
-        let clone = store::profiles::create(&self.db, &input)?;
-        if copy_data {
-            let (from, to) = (self.profile_dir(id).join("data"), self.profile_dir(&clone.id));
+        let reservation = copy_from.map(|id| self.profiles.reserve(id, "copying")).transpose()?;
+        let created = store::profiles::create(&self.db, &input)?;
+        if let Some(from) = copy_from {
+            let (from, to) = (self.profile_dir(from).join("data"), self.profile_dir(&created.id));
             let copied = blocking(move || {
                 create_private_dir(&to)?;
                 backup::copy_profile(&from, &to.join("data"))
             })
             .await;
             if let Err(error) = copied {
-                self.remove_profile_data(&clone.id, true)?;
-                store::profiles::delete(&self.db, &clone.id)?;
+                self.remove_profile_data(&created.id, true)?;
+                store::profiles::delete(&self.db, &created.id)?;
                 return Err(error);
             }
         }
         drop(reservation);
-        Ok(clone)
+        Ok(created)
+    }
+
+    /// Create `count` numbered profiles, or none if one of them fails.
+    pub async fn create_profiles(
+        &self,
+        input: &ProfileInput,
+        count: usize,
+        copy_from: Option<&str>,
+    ) -> Result<Vec<Profile>> {
+        if !(1..=MAX_BULK).contains(&count) {
+            return Err(Error::invalid(format!("create 1 to {MAX_BULK} profiles at once")));
+        }
+        if let Some(id) = copy_from {
+            store::profiles::get(&self.db, id)?;
+        }
+        // Continue the numbering of an earlier batch.
+        let prefix = format!("{} ", input.name.trim());
+        let last = store::profiles::list(&self.db, Some(&input.environment_id))?
+            .iter()
+            .filter_map(|profile| profile.name.strip_prefix(&prefix)?.parse::<usize>().ok())
+            .max()
+            .unwrap_or(0);
+        let mut created: Vec<Profile> = Vec::with_capacity(count);
+        for number in 1..=count {
+            let name = if count == 1 { input.name.clone() } else { format!("{prefix}{}", last + number) };
+            match self.create_profile(ProfileInput { name, ..input.clone() }, copy_from).await {
+                Ok(profile) => created.push(profile),
+                Err(error) => {
+                    for profile in &created {
+                        self.delete_profile(&profile.id, true)?;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(created)
     }
 
     /// Delete a profile. Its data moves to the trash folder unless `purge` is set.

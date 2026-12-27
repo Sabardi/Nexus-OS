@@ -9,19 +9,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use nexus_core::{store::proxies::Protocol, Error, Result};
+use nexus_core::{secrets::Sensitive, store::proxies::Protocol, Error, Result};
 use serde::Serialize;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     sync::Semaphore,
     time::timeout,
 };
+use tokio_rustls::TlsAcceptor;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{
     dial::{Credentials, DialError, HttpForm, Route},
     handshake::{http_reply, read_http, read_socks5, socks5_reply, Failure, Request},
+    tls::{self, Stream},
 };
 
 const HANDSHAKE_LIMIT: Duration = Duration::from_secs(15);
@@ -48,6 +50,8 @@ pub struct ProxyOptions {
     pub listen: SocketAddr,
     pub accept: Accept,
     pub auth: Option<Credentials>,
+    /// Certificate and key, if clients must connect with TLS.
+    pub tls: Option<Sensitive>,
     pub route: Route,
     pub max_connections: usize,
     pub connect_timeout: Duration,
@@ -134,6 +138,7 @@ impl Drop for ProxyHandle {
 }
 
 pub async fn start(options: ProxyOptions) -> Result<ProxyHandle> {
+    let acceptor = options.tls.as_ref().map(tls::acceptor).transpose()?;
     let listener = TcpListener::bind(options.listen)
         .await
         .map_err(|e| Error::conflict(format!("cannot listen on {}: {e}", options.listen)))?;
@@ -142,13 +147,14 @@ pub async fn start(options: ProxyOptions) -> Result<ProxyHandle> {
     let cancel = CancellationToken::new();
     let tasks = TaskTracker::new();
     tracing::info!(target: "nexus_proxy", "[{}] listening on {address}", options.name);
-    tasks.spawn(accept_loop(listener, Arc::new(options), stats.clone(), cancel.clone(), tasks.clone()));
+    tasks.spawn(accept_loop(listener, acceptor, Arc::new(options), stats.clone(), cancel.clone(), tasks.clone()));
     tasks.close();
     Ok(ProxyHandle { address, stats, cancel, tasks })
 }
 
 async fn accept_loop(
     listener: TcpListener,
+    acceptor: Option<TlsAcceptor>,
     options: Arc<ProxyOptions>,
     stats: Arc<Stats>,
     cancel: CancellationToken,
@@ -174,22 +180,37 @@ async fn accept_loop(
             stats.rejected.fetch_add(1, Relaxed);
             continue;
         };
+        let _ = client.set_nodelay(true);
+        let acceptor = acceptor.clone();
         let (options, stats, cancel) = (options.clone(), stats.clone(), cancel.clone());
         tasks.spawn(async move {
             let _slot = slot;
             stats.active.fetch_add(1, Relaxed);
             let _active = ActiveGuard(&stats);
+            let work = async {
+                let client: Stream = match acceptor {
+                    // Strangers that do not speak TLS are dropped without an answer.
+                    Some(acceptor) => match timeout(HANDSHAKE_LIMIT, acceptor.accept(client)).await {
+                        Ok(Ok(client)) => Box::new(client),
+                        _ => {
+                            stats.rejected.fetch_add(1, Relaxed);
+                            return;
+                        }
+                    },
+                    None => Box::new(client),
+                };
+                serve(client, &options, &stats).await;
+            };
             tokio::select! {
                 () = cancel.cancelled() => {}
-                () = serve(client, &options, &stats) => {}
+                () = work => {}
             }
         });
     }
     tracing::info!(target: "nexus_proxy", "[{}] stopped", options.name);
 }
 
-async fn serve(mut client: TcpStream, options: &ProxyOptions, stats: &Stats) {
-    let _ = client.set_nodelay(true);
+async fn serve(mut client: Stream, options: &ProxyOptions, stats: &Stats) {
     let auth = options.auth.as_ref();
     let request = timeout(HANDSHAKE_LIMIT, async {
         match options.accept {
@@ -235,7 +256,7 @@ async fn serve(mut client: TcpStream, options: &ProxyOptions, stats: &Stats) {
 
 /// Answer and close. Pending input is drained briefly, because closing with
 /// unread data would reset the connection before the client sees the answer.
-async fn finish(client: &mut TcpStream, status: &str, extra: &str, body: &str) {
+async fn finish(client: &mut Stream, status: &str, extra: &str, body: &str) {
     if http_reply(client, status, extra, body).await.is_ok() && client.shutdown().await.is_ok() {
         let mut sink = [0; 4096];
         let _ =
@@ -244,7 +265,7 @@ async fn finish(client: &mut TcpStream, status: &str, extra: &str, body: &str) {
 }
 
 async fn relay(
-    client: &mut TcpStream,
+    client: &mut Stream,
     request: Request,
     options: &ProxyOptions,
     stats: &Stats,
@@ -273,7 +294,6 @@ async fn relay(
             (server, first)
         }
     };
-    let _ = server.set_nodelay(true);
     if server.write_all(&first).await.is_err() {
         return Ok(());
     }
@@ -283,12 +303,12 @@ async fn relay(
 }
 
 /// Copy both ways until both sides finish or nothing moves for `idle`.
-async fn pipe(client: &mut TcpStream, server: &mut TcpStream, idle: Duration, stats: &Stats) {
+async fn pipe(client: &mut Stream, server: &mut Stream, idle: Duration, stats: &Stats) {
     let start = Instant::now();
     let last_ms = AtomicU64::new(0);
     let touch = || last_ms.store(start.elapsed().as_millis() as u64, Relaxed);
-    let (client_read, client_write) = client.split();
-    let (server_read, server_write) = server.split();
+    let (client_read, client_write) = tokio::io::split(client);
+    let (server_read, server_write) = tokio::io::split(server);
     let copy = async {
         tokio::join!(
             copy_one(client_read, server_write, &stats.bytes_up, touch),

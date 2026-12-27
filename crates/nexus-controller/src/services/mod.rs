@@ -1,11 +1,14 @@
 //! Application state and the services that act on it.
 
 pub mod automation;
+pub mod membership;
 pub mod monitor;
 pub mod network;
 pub mod nodes;
 pub mod profiles;
 pub mod proxies;
+pub mod share;
+pub mod sign_in;
 
 use std::{
     path::PathBuf,
@@ -35,6 +38,7 @@ pub struct App {
     pub proxies: proxies::ProxyRuntime,
     pub automation: automation::AutomationRuntime,
     pub nodes: nodes::NodeSecurity,
+    pub membership: membership::Membership,
     setup_token: Mutex<Option<String>>,
     shutdown: CancellationToken,
 }
@@ -51,6 +55,7 @@ impl App {
         let setup_token = (!accounts.has_users()?).then(random_token);
         Ok(Arc::new(Self {
             nodes: nodes::NodeSecurity::open(&secrets)?,
+            membership: membership::Membership::default(),
             monitor: monitor::Monitor::default(),
             profiles: profiles::ProfileRuntime::default(),
             proxies: proxies::ProxyRuntime::default(),
@@ -109,6 +114,7 @@ impl App {
             Err(error) => tracing::error!("could not close interrupted runs: {error}"),
         }
         self.start_saved_proxies().await;
+        self.start_agent();
         tokio::spawn(self.clone().monitor_loop());
         tokio::spawn(self.clone().scheduler_loop());
     }

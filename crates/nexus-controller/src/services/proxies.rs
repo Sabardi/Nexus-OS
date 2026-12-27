@@ -17,7 +17,7 @@ use nexus_net::{
 };
 use serde::Serialize;
 
-use super::{lock, network, App};
+use super::{lock, network, share::identity_id, App};
 
 #[derive(Default)]
 pub struct ProxyRuntime {
@@ -43,10 +43,6 @@ impl ProxyRuntime {
 
     pub fn is_running(&self, id: &str) -> bool {
         lock(&self.running).contains_key(id)
-    }
-
-    pub fn running_count(&self) -> usize {
-        lock(&self.running).len()
     }
 
     pub async fn stop_all(&self) {
@@ -117,10 +113,11 @@ impl App {
             return Err(Error::conflict("stop the proxy before deleting it"));
         }
         store::proxies::delete(&self.db, id)?;
+        self.secrets.delete(&identity_id(id))?;
         proxy.secret_id.map_or(Ok(()), |secret| self.secrets.delete(&secret))
     }
 
-    fn credentials(&self, proxy: &Proxy) -> Result<Option<Credentials>> {
+    pub(super) fn credentials(&self, proxy: &Proxy) -> Result<Option<Credentials>> {
         let (Some(username), Some(secret_id)) = (&proxy.username, &proxy.secret_id) else { return Ok(None) };
         let password =
             self.secrets.get(secret_id)?.ok_or_else(|| Error::internal("the stored proxy password is missing"))?;
@@ -145,6 +142,7 @@ impl App {
             host,
             port: proxy.port,
             credentials: self.credentials(proxy)?,
+            tls_fingerprint: proxy.tls_fingerprint.clone(),
         })
     }
 
@@ -169,11 +167,19 @@ impl App {
             return Err(Error::invalid(format!("the egress address {ip} is not assigned to this computer")));
         }
         let host: IpAddr = proxy.host.parse().map_err(|_| Error::invalid("the listen address is invalid"))?;
+        let tls = match &proxy.tls_fingerprint {
+            Some(_) => {
+                let identity = self.secrets.get(&identity_id(id))?;
+                Some(identity.ok_or_else(|| Error::internal("the certificate of this connection is missing"))?)
+            }
+            None => None,
+        };
         let handle = proxy::start(ProxyOptions {
             name: proxy.name.clone(),
             listen: (host, proxy.port).into(),
             accept: proxy.protocol.into(),
             auth: self.credentials(&proxy)?,
+            tls,
             route: Route::Direct(Direct { bind, allow_private: proxy.allow_private_destinations, own_addresses }),
             max_connections: proxy.max_connections as usize,
             connect_timeout: Duration::from_secs(proxy.connect_timeout_s.into()),

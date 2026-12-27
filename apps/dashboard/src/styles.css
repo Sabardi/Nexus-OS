@@ -222,3 +222,10 @@ summary { cursor: pointer; }
 @media (prefers-reduced-motion: no-preference) {
   .btn, .side a { transition: background-color 0.12s, border-color 0.12s; }
 }
+
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.tags > span { padding: 1px 8px; border: 1px solid var(--line); border-radius: 99px; font-size: 12px; }
+.copy { display: grid; gap: 8px; justify-items: start; }
+.copy pre { width: 100%; max-height: 180px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.qr { display: block; width: 220px; margin: 0 auto; }
+code.wrap { overflow-wrap: anywhere; }

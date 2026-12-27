@@ -348,6 +348,7 @@ mod tests {
                 proxy_id: None,
                 settings: Default::default(),
                 notes: String::new(),
+                tags: Vec::new(),
             },
         )
         .unwrap();

@@ -92,6 +92,7 @@ pub struct Profile {
     pub proxy_id: Option<String>,
     pub settings: ProfileSettings,
     pub notes: String,
+    pub tags: Vec<String>,
     pub created_at: String,
     pub last_used_at: Option<String>,
 }
@@ -107,12 +108,28 @@ pub struct ProfileInput {
     pub settings: ProfileSettings,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl ProfileInput {
     pub fn validate(&mut self) -> Result<()> {
         self.name = clean_name("the profile name", &self.name)?;
         self.notes = clean_text("the notes", &self.notes, 2000)?;
+        let mut tags: Vec<String> = Vec::new();
+        for tag in &self.tags {
+            let tag = tag.trim();
+            if tag.chars().count() > 30 || tag.contains(',') || tag.chars().any(char::is_control) {
+                return Err(Error::invalid("a label must have at most 30 characters and no comma"));
+            }
+            if !tag.is_empty() && !tags.iter().any(|known| known.eq_ignore_ascii_case(tag)) {
+                tags.push(tag.to_owned());
+            }
+        }
+        if tags.len() > 10 {
+            return Err(Error::invalid("a profile can have at most 10 labels"));
+        }
+        self.tags = tags;
         if self.proxy_id.as_deref() == Some("") {
             self.proxy_id = None;
         }
@@ -120,7 +137,7 @@ impl ProfileInput {
     }
 }
 
-const COLUMNS: &str = "id, environment_id, name, proxy_id, settings, notes, created_at, last_used_at";
+const COLUMNS: &str = "id, environment_id, name, proxy_id, settings, notes, created_at, last_used_at, tags";
 
 fn read(row: &Row) -> rusqlite::Result<Profile> {
     let settings: String = row.get(4)?;
@@ -134,6 +151,7 @@ fn read(row: &Row) -> rusqlite::Result<Profile> {
         notes: row.get(5)?,
         created_at: row.get(6)?,
         last_used_at: row.get(7)?,
+        tags: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
     })
 }
 
@@ -156,8 +174,8 @@ pub fn get(db: &Db, id: &str) -> Result<Profile> {
 pub fn create(db: &Db, input: &ProfileInput) -> Result<Profile> {
     let id = new_id();
     db.lock().execute(
-        "INSERT INTO browser_profiles (id, environment_id, name, proxy_id, settings, notes, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO browser_profiles (id, environment_id, name, proxy_id, settings, notes, created_at, tags)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             id,
             input.environment_id,
@@ -165,7 +183,8 @@ pub fn create(db: &Db, input: &ProfileInput) -> Result<Profile> {
             input.proxy_id,
             serde_json::to_string(&input.settings)?,
             input.notes,
-            now()
+            now(),
+            serde_json::to_string(&input.tags)?
         ],
     )?;
     get(db, &id)
@@ -173,7 +192,8 @@ pub fn create(db: &Db, input: &ProfileInput) -> Result<Profile> {
 
 pub fn update(db: &Db, id: &str, input: &ProfileInput) -> Result<Profile> {
     let changed = db.lock().execute(
-        "UPDATE browser_profiles SET environment_id = ?2, name = ?3, proxy_id = ?4, settings = ?5, notes = ?6
+        "UPDATE browser_profiles SET environment_id = ?2, name = ?3, proxy_id = ?4, settings = ?5, notes = ?6,
+             tags = ?7
          WHERE id = ?1",
         params![
             id,
@@ -181,7 +201,8 @@ pub fn update(db: &Db, id: &str, input: &ProfileInput) -> Result<Profile> {
             input.name,
             input.proxy_id,
             serde_json::to_string(&input.settings)?,
-            input.notes
+            input.notes,
+            serde_json::to_string(&input.tags)?
         ],
     )?;
     expect_change(changed, "profile")?;
@@ -210,6 +231,23 @@ pub fn delete(db: &Db, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_are_cleaned() {
+        let input = |tags: &[&str]| ProfileInput {
+            environment_id: "e".into(),
+            name: "p".into(),
+            proxy_id: None,
+            settings: ProfileSettings::default(),
+            notes: String::new(),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+        };
+        let mut good = input(&[" Shop ", "shop", "", "id"]);
+        good.validate().unwrap();
+        assert_eq!(good.tags, ["Shop", "id"]);
+        assert!(input(&["a,b"]).validate().is_err());
+        assert!(input(&["a".repeat(31).as_str()]).validate().is_err());
+    }
 
     #[test]
     fn settings_are_validated() {

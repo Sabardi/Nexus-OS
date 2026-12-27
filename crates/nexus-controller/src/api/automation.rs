@@ -15,10 +15,11 @@ use nexus_core::{
 use serde_json::{json, Value};
 
 use super::{ApiResult, AppState, Body, Session};
+use crate::App;
 
 /// Typed text can hold passwords, so people who cannot edit workflows do not see it.
 fn view(session: &Session, mut task: Task) -> Task {
-    if !session.user.role.allows(Permission::ManageAutomation) {
+    if !session.user.allows(Permission::ManageAutomation) {
         for step in &mut task.steps {
             if let Step::Type { text, .. } = step {
                 *text = "••••••".into();
@@ -28,9 +29,25 @@ fn view(session: &Session, mut task: Task) -> Task {
     task
 }
 
+/// Workflows of the profiles that the person can use.
+fn visible(app: &App, session: &Session) -> ApiResult<Vec<Task>> {
+    let mut tasks = store::automation::list(&app.db)?;
+    if session.user.is_restricted() {
+        let profiles = session.profiles(app)?;
+        tasks.retain(|task| profiles.iter().any(|profile| profile.id == task.profile_id));
+    }
+    Ok(tasks)
+}
+
+fn task(app: &App, session: &Session, id: &str) -> ApiResult<Task> {
+    let task = store::automation::get(&app.db, id)?;
+    session.profile(app, &task.profile_id)?;
+    Ok(task)
+}
+
 pub async fn list(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::View)?;
-    let tasks: Vec<_> = store::automation::list(&app.db)?.into_iter().map(|task| view(&session, task)).collect();
+    let tasks: Vec<_> = visible(&app, &session)?.into_iter().map(|task| view(&session, task)).collect();
     Ok(Json(json!(tasks)))
 }
 
@@ -72,19 +89,25 @@ pub async fn delete(State(app): AppState, session: Session, Path(id): Path<Strin
 
 pub async fn run(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::RunAutomation)?;
-    let name = store::automation::get(&app.db, &id)?.name;
+    let name = task(&app, &session, &id)?.name;
     let started = app.start_run(&id, "manual");
     Ok(Json(json!(app.audited(session.name(), "automation.run", &name, started)?)))
 }
 
 pub async fn runs(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::View)?;
-    Ok(Json(json!(store::automation::runs(&app.db, 50)?)))
+    let mut runs = store::automation::runs(&app.db, 50)?;
+    if session.user.is_restricted() {
+        let tasks = visible(&app, &session)?;
+        runs.retain(|run| tasks.iter().any(|task| task.id == run.task_id));
+    }
+    Ok(Json(json!(runs)))
 }
 
 pub async fn cancel(State(app): AppState, session: Session, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::RunAutomation)?;
     let run = store::automation::get_run(&app.db, &id)?;
+    task(&app, &session, &run.task_id)?;
     app.audited(session.name(), "automation.cancel", &run.task_name, app.automation.cancel(&id))?;
     Ok(Json(json!({})))
 }
@@ -96,6 +119,7 @@ pub async fn file(
 ) -> ApiResult<impl IntoResponse> {
     session.require(&app, Permission::View)?;
     let run = store::automation::get_run(&app.db, &id)?;
+    task(&app, &session, &run.task_id)?;
     // Serve only names that the run itself recorded.
     let known = run.result.as_object().is_some_and(|results| results.values().any(|r| r["screenshot"] == file));
     if !known {

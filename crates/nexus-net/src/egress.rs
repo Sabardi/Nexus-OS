@@ -1,14 +1,14 @@
 //! Proof that a proxy works: the address that the outside world actually sees.
 
 use std::{
-    net::IpAddr,
+    net::{IpAddr, Ipv4Addr},
     time::{Duration, Instant},
 };
 
 use nexus_core::{now, store::proxies::Protocol, Error, Result};
 use serde::Serialize;
 
-use crate::proxy::{DialError, Target, Upstream};
+use crate::proxy::{self, Accept, DialError, ProxyOptions, Route, Target, Upstream};
 
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -91,13 +91,38 @@ pub async fn direct_ip(echo_url: &str, bind: Option<IpAddr>) -> Result<IpAddr> {
     ask(reqwest::Client::builder().no_proxy().local_address(bind), echo_url).await
 }
 
+async fn through(upstream: &Upstream, echo_url: &str) -> Result<IpAddr> {
+    let ask_via = |url: String| async move {
+        let proxy = reqwest::Proxy::all(url).map_err(|_| Error::invalid("the proxy address is invalid"))?;
+        ask(reqwest::Client::builder().proxy(proxy), echo_url).await
+    };
+    if upstream.tls_fingerprint.is_none() {
+        return ask_via(proxy_url(upstream)).await;
+    }
+    // The HTTP client cannot check a fingerprint, so it goes through a gateway like a browser does.
+    let gateway = proxy::start(ProxyOptions {
+        name: format!("test of {}", upstream.name),
+        listen: (Ipv4Addr::LOCALHOST, 0).into(),
+        accept: Accept::Http,
+        auth: None,
+        tls: None,
+        route: Route::Upstreams(vec![upstream.clone()]),
+        max_connections: 4,
+        connect_timeout: LIMIT,
+        idle_timeout: LIMIT,
+    })
+    .await?;
+    let result = ask_via(format!("http://{}", gateway.address())).await;
+    // The gateway knows better than the HTTP client what went wrong.
+    let reason = gateway.stats().last_error;
+    gateway.stop().await;
+    result.map_err(|error| reason.map_or(error, Error::internal))
+}
+
 pub async fn verify(upstream: &Upstream, echo_url: &str, expected: Option<&str>) -> EgressReport {
     let mut problems = Vec::new();
     let started = Instant::now();
-    let through = match reqwest::Proxy::all(proxy_url(upstream)) {
-        Ok(proxy) => ask(reqwest::Client::builder().proxy(proxy), echo_url).await,
-        Err(_) => Err(Error::invalid("the proxy address is invalid")),
-    };
+    let through = through(upstream, echo_url).await;
     let elapsed = started.elapsed().as_millis() as u64;
     let (egress_ip, latency_ms) = match through {
         Ok(ip) => (Some(ip), Some(elapsed)),
@@ -170,6 +195,7 @@ mod tests {
             host: "2001:db8::1".into(),
             port: 1080,
             credentials: Some(Credentials { username: "a@b".into(), password: Sensitive::new("p:/") }),
+            tls_fingerprint: None,
         };
         assert_eq!(proxy_url(&upstream), "socks5h://a%40b:p%3A%2F@[2001:db8::1]:1080");
     }

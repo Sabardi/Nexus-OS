@@ -77,6 +77,26 @@ export function Check({ label, hint, checked, onChange }: { label: string; hint?
   );
 }
 
+/** Text to copy, such as a code or a command. */
+export function CopyText({ text }: { text: string }) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      // Not allowed here; the text can still be selected.
+    }
+  }
+  return (
+    <div className="copy">
+      <pre tabIndex={0}>{text}</pre>
+      <Button onClick={copy}>{copied ? t('Copied', 'Tersalin') : t('Copy', 'Salin')}</Button>
+    </div>
+  );
+}
+
 /** Modal dialog. The native element gives focus trapping and Escape for free. */
 export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const { t } = useI18n();
@@ -97,8 +117,10 @@ export function Dialog({ title, onClose, wide, children }: { title: string; onCl
 }
 
 /** Dialog with a form. Keeps the dialog open and shows the reason if saving fails. */
-export function FormDialog({ title, submit, danger, wide, onSubmit, onClose, children }: {
+export function FormDialog({ title, submit, danger, wide, keepOpen, onSubmit, onClose, children }: {
   title: string; submit: string; danger?: boolean; wide?: boolean;
+  /** The caller shows a result instead of closing. */
+  keepOpen?: boolean;
   onSubmit: () => Promise<unknown>; onClose: () => void; children: ReactNode;
 }) {
   const { t, tr } = useI18n();
@@ -110,7 +132,7 @@ export function FormDialog({ title, submit, danger, wide, onSubmit, onClose, chi
     setError('');
     try {
       await onSubmit();
-      onClose();
+      if (!keepOpen) onClose();
     } catch (caught) {
       setError((caught as Error).message);
       setBusy(false);

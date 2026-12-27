@@ -8,7 +8,7 @@ use axum::{
     Json,
 };
 use nexus_agent::protocol::{EnrollRequest, EnrollResponse, RequestProof, HEADERS};
-use nexus_core::{rbac::Permission, store, Error, ErrorKind};
+use nexus_core::{rbac::Permission, secrets::Sensitive, store, Error, ErrorKind};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -18,6 +18,9 @@ const TOKEN_MINUTES: i64 = 15;
 
 pub async fn list(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::View)?;
+    if session.user.is_restricted() {
+        return Ok(Json(json!([])));
+    }
     Ok(Json(json!(store::nodes::list(&app.db)?)))
 }
 
@@ -27,6 +30,7 @@ pub async fn token(State(app): AppState, session: Session) -> ApiResult<Json<Val
     let token = app.audited(session.name(), "node.create_token", "", token)?;
     Ok(Json(json!({
         "token": token,
+        "code": app.invitation(&token)?.expose(),
         "minutes": TOKEN_MINUTES,
         // Other computers can only connect when the controller listens beyond loopback.
         "remote_ready": !app.config.server.host.is_loopback(),
@@ -50,6 +54,7 @@ pub async fn commands(State(app): AppState, session: Session, Path(id): Path<Str
 #[derive(Deserialize)]
 pub struct Command {
     action: String,
+    target: Option<String>,
 }
 
 pub async fn command(
@@ -59,7 +64,50 @@ pub async fn command(
     Body(input): Body<Command>,
 ) -> ApiResult<Json<Value>> {
     session.require(&app, Permission::ManageNodes)?;
-    Ok(Json(json!(app.queue_node_command(session.name(), &id, &input.action)?)))
+    Ok(Json(json!(app.queue_node_command(session.name(), &id, &input.action, input.target.as_deref())?)))
+}
+
+/// Whether this computer is itself a node of another NEXUS.
+pub async fn membership(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
+    session.require(&app, Permission::ManageNodes)?;
+    Ok(Json(json!(app.membership())))
+}
+
+#[derive(Deserialize)]
+pub struct Join {
+    code: Sensitive,
+    name: String,
+    #[serde(default)]
+    remote_control: bool,
+}
+
+pub async fn join(State(app): AppState, session: Session, Body(input): Body<Join>) -> ApiResult<Json<Value>> {
+    session.require(&app, Permission::ManageNodes)?;
+    let joined = app.join(input.code.expose(), &input.name, input.remote_control).await;
+    app.audited(session.name(), "node.join", &input.name, joined)?;
+    Ok(Json(json!(app.membership())))
+}
+
+#[derive(Deserialize)]
+pub struct RemoteControl {
+    allowed: bool,
+}
+
+pub async fn remote_control(
+    State(app): AppState,
+    session: Session,
+    Body(input): Body<RemoteControl>,
+) -> ApiResult<Json<Value>> {
+    session.require(&app, Permission::ManageNodes)?;
+    let action = if input.allowed { "node.allow_control" } else { "node.forbid_control" };
+    app.audited(session.name(), action, "", app.allow_remote_control(input.allowed))?;
+    Ok(Json(json!(app.membership())))
+}
+
+pub async fn leave(State(app): AppState, session: Session) -> ApiResult<Json<Value>> {
+    session.require(&app, Permission::ManageNodes)?;
+    app.audited(session.name(), "node.leave", "", app.leave())?;
+    Ok(Json(json!(app.membership())))
 }
 
 pub async fn enroll(State(app): AppState, Body(request): Body<EnrollRequest>) -> ApiResult<Json<EnrollResponse>> {

@@ -5,7 +5,7 @@ use std::{net::SocketAddr, time::Duration};
 use nexus_core::{secrets::Sensitive, store::proxies::Protocol};
 use nexus_net::{
     discovery, egress,
-    proxy::{start, Accept, Credentials, Direct, ProxyHandle, ProxyOptions, Route, Target, Upstream},
+    proxy::{start, Accept, Credentials, Direct, Identity, ProxyHandle, ProxyOptions, Route, Target, Upstream},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -50,6 +50,7 @@ fn options(accept: Accept, auth: bool, route: Route) -> ProxyOptions {
         listen: "127.0.0.1:0".parse().unwrap(),
         accept,
         auth: auth.then(credentials),
+        tls: None,
         route,
         max_connections: 32,
         connect_timeout: LIMIT,
@@ -64,6 +65,7 @@ fn upstream(handle: &ProxyHandle, protocol: Protocol, auth: bool) -> Upstream {
         host: "127.0.0.1".into(),
         port: handle.address().port(),
         credentials: auth.then(credentials),
+        tls_fingerprint: None,
     }
 }
 
@@ -85,6 +87,25 @@ async fn verifies_http_and_socks5_with_authentication() {
         assert!(egress::preflight(&wrong, &echo, LIMIT).await.is_err());
         proxy.stop().await;
     }
+}
+
+#[tokio::test]
+async fn encrypted_connection_accepts_only_the_known_server() {
+    let echo = format!("http://{}", echo_service().await);
+    let identity = Identity::generate().unwrap();
+    let server = start(ProxyOptions { tls: Some(identity.pem.clone()), ..options(Accept::Http, true, direct()) }).await;
+    let server = server.unwrap();
+    let known = Upstream { tls_fingerprint: Some(identity.fingerprint), ..upstream(&server, Protocol::Http, true) };
+    let report = egress::verify(&known, &echo, None).await;
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.auth_enforced, Some(true));
+    egress::preflight(&known, &echo, LIMIT).await.unwrap();
+
+    let stranger = Identity::generate().unwrap().fingerprint;
+    let impostor = Upstream { tls_fingerprint: Some(stranger), ..known.clone() };
+    assert!(egress::preflight(&impostor, &echo, LIMIT).await.unwrap_err().contains("could not prove"));
+    let plain = Upstream { tls_fingerprint: None, ..known };
+    assert!(egress::preflight(&plain, &echo, LIMIT).await.is_err());
 }
 
 #[tokio::test]

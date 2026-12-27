@@ -6,7 +6,7 @@ import { useI18n } from '../i18n';
 import { RouteLine } from '../RouteLine';
 import { useSession } from '../session';
 import type { Environment, Profile, ProfileSettings, Proxy } from '../types';
-import { Badge, Button, Dialog, Empty, Field, FormDialog, LoadError, PageHead, useAction } from '../ui';
+import { Badge, Button, Check, Dialog, Empty, Field, FormDialog, LoadError, PageHead, useAction } from '../ui';
 import { CloneDialog, DeleteDialog } from './Environments';
 
 type Open = { kind: 'edit'; item?: Profile } | { kind: 'clone' | 'delete' | 'backups'; item: Profile } | null;
@@ -25,14 +25,18 @@ export function Profiles() {
   const [state, setState] = useState('');
   const [sort, setSort] = useState<Sort>('name');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [tag, setTag] = useState('');
+  const [deleting, setDeleting] = useState<Profile[] | null>(null);
   const manage = can('manage_environments');
+  const tags = useMemo(() => [...new Set(data?.flatMap((p) => p.tags))].sort((a, b) => a.localeCompare(b)), [data]);
   const names = useMemo(() => new Map(environments?.map((e) => [e.id, e])), [environments]);
   const close = () => { setOpen(null); void refresh(); };
 
   const shown = (data ?? [])
     .filter((p) => !environment || p.environment_id === environment)
     .filter((p) => !state || (p.status.state === 'stopped') === (state === 'stopped'))
-    .filter((p) => `${p.name} ${p.notes} ${names.get(p.environment_id)?.name}`.toLowerCase().includes(search.toLowerCase()))
+    .filter((p) => !tag || p.tags.includes(tag))
+    .filter((p) => `${p.name} ${p.notes} ${p.tags.join(' ')} ${names.get(p.environment_id)?.name}`.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => {
       if (sort === 'recent') return (b.last_used_at ?? '').localeCompare(a.last_used_at ?? '');
       const by = (p: Profile) => (sort === 'environment' ? `${names.get(p.environment_id)?.name} ` : '') + p.name;
@@ -56,7 +60,7 @@ export function Profiles() {
 
   return (
     <>
-      <PageHead title={t('Browser profiles', 'Profil browser')} lead={t('Each profile is a separate browser with its own logins, cookies and route.', 'Tiap profil adalah browser terpisah dengan login, cookie, dan jalurnya sendiri.')}>
+      <PageHead title={t('Browser profiles', 'Profil browser')} lead={t('Each profile is a separate browser with its own logins, cookies, extensions and route.', 'Tiap profil adalah browser terpisah dengan login, cookie, ekstensi, dan jalurnya sendiri.')}>
         {manage && <Button kind="primary" disabled={!environments?.length} onClick={() => setOpen({ kind: 'edit' })}><Plus size={16} />{t('New profile', 'Profil baru')}</Button>}
       </PageHead>
       <LoadError error={error} />
@@ -79,6 +83,10 @@ export function Profiles() {
               <option value="running">{t('Running', 'Berjalan')}</option>
               <option value="stopped">{t('Stopped', 'Berhenti')}</option>
             </select>
+            {tags.length > 0 && <select aria-label="Label" value={tag} onChange={(e) => setTag(e.target.value)}>
+              <option value="">{t('All labels', 'Semua label')}</option>
+              {tags.map((name) => <option key={name}>{name}</option>)}
+            </select>}
             <select aria-label={t('Sort', 'Urutkan')} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
               <option value="name">{t('By name', 'Menurut nama')}</option>
               <option value="recent">{t('Recently used', 'Terakhir dipakai')}</option>
@@ -88,6 +96,7 @@ export function Profiles() {
               {t(`${chosen.length} selected`, `${chosen.length} dipilih`)}
               <Button onClick={() => bulk('start')}><Play size={15} />{t('Start', 'Jalankan')}</Button>
               <Button onClick={() => bulk('stop')}><Square size={15} />{t('Stop', 'Hentikan')}</Button>
+              {manage && <Button onClick={() => setDeleting(chosen)}><Trash2 size={15} />{t('Delete', 'Hapus')}</Button>}
             </span>}
           </div>
           <div className="table-wrap">
@@ -103,7 +112,7 @@ export function Profiles() {
                   return (
                     <tr key={profile.id}>
                       <td className="tick"><input type="checkbox" aria-label={profile.name} checked={selected.has(profile.id)} onChange={() => toggle(profile.id)} /></td>
-                      <td><b>{profile.name}</b><small>{names.get(profile.environment_id)?.name}</small></td>
+                      <td><b>{profile.name}</b><small>{names.get(profile.environment_id)?.name}</small>{profile.tags.length > 0 && <span className="tags">{profile.tags.map((name) => <span key={name}>{name}</span>)}</span>}</td>
                       <td>
                         <Badge tone={running ? 'good' : stopped ? 'idle' : 'busy'}>{running ? (profile.status.automated ? t('Automated', 'Otomatis') : t('Running', 'Berjalan')) : stopped ? t('Stopped', 'Berhenti') : t('Busy', 'Sibuk')}</Badge>
                         {running && <small>{profile.status.browser}{profile.memory ? ` · ${bytes(profile.memory)}` : ''}</small>}
@@ -131,7 +140,8 @@ export function Profiles() {
         </>
       )}
       {confirm && <FormDialog title={confirm.question} submit={t('Continue', 'Lanjutkan')} onClose={() => setConfirm(null)} onSubmit={async () => void confirm.go()}><p>{t('This runs one after another.', 'Dijalankan satu per satu.')}</p></FormDialog>}
-      {open?.kind === 'edit' && <EditDialog item={open.item} environments={environments ?? []} proxies={proxies ?? []} preset={environment} onClose={close} />}
+      {deleting && <DeleteMany profiles={deleting} onClose={() => { setDeleting(null); setSelected(new Set()); void refresh(); }} />}
+      {open?.kind === 'edit' && <EditDialog item={open.item} profiles={data ?? []} environments={environments ?? []} proxies={proxies ?? []} preset={environment} onClose={close} />}
       {open?.kind === 'clone' && <CloneDialog path={`/profiles/${open.item.id}`} name={open.item.name} onClose={close} />}
       {open?.kind === 'delete' && <DeleteDialog path={`/profiles/${open.item.id}`} name={open.item.name} onClose={close} />}
       {open?.kind === 'backups' && <Backups profile={open.item} onClose={close} />}
@@ -143,16 +153,49 @@ const DEFAULTS: ProfileSettings = {
   browser: 'auto', start_url: '', language: '', timezone: '', user_agent: '', window_width: 1280, window_height: 800, webrtc: 'proxy_only',
 };
 
-function EditDialog({ item, environments, proxies, preset, onClose }: { item?: Profile; environments: Environment[]; proxies: Proxy[]; preset: string; onClose: () => void }) {
+function DeleteMany({ profiles, onClose }: { profiles: Profile[]; onClose: () => void }) {
+  const { t } = useI18n();
+  const [purge, setPurge] = useState(false);
+  return (
+    <FormDialog danger title={t(`Delete ${profiles.length} profiles?`, `Hapus ${profiles.length} profil?`)} submit={t('Delete', 'Hapus')} onClose={onClose}
+      onSubmit={async () => { for (const profile of profiles) await api('DELETE', `/profiles/${profile.id}`, { purge }); }}>
+      <p>{profiles.slice(0, 10).map((p) => p.name).join(', ')}{profiles.length > 10 && ' …'}</p>
+      <p>{purge ? t('Their browser data is deleted for good.', 'Data browsernya dihapus permanen.') : t('Their browser data moves to the trash folder of NEXUS.', 'Data browsernya dipindahkan ke folder sampah NEXUS.')}</p>
+      <Check checked={purge} onChange={setPurge} label={t('Delete the browser data for good', 'Hapus data browser secara permanen')} />
+    </FormDialog>
+  );
+}
+
+function EditDialog({ item, profiles, environments, proxies, preset, onClose }: { item?: Profile; profiles: Profile[]; environments: Environment[]; proxies: Proxy[]; preset: string; onClose: () => void }) {
   const { t } = useI18n();
   const [form, setForm] = useState({
     environment_id: item?.environment_id ?? (preset || environments[0]?.id || ''), name: item?.name ?? '', proxy_id: item?.proxy_id ?? '', notes: item?.notes ?? '',
   });
   const [settings, setSettings] = useState<ProfileSettings>(item?.settings ?? DEFAULTS);
   const set = <K extends keyof ProfileSettings>(key: K, value: ProfileSettings[K]) => setSettings((all) => ({ ...all, [key]: value }));
-  const save = () => api(item ? 'PUT' : 'POST', item ? `/profiles/${item.id}` : '/profiles', { ...form, settings });
+  const [tags, setTags] = useState(item?.tags.join(', ') ?? '');
+  const [count, setCount] = useState(1);
+  const [template, setTemplate] = useState('');
+  const [copyData, setCopyData] = useState(false);
+  function choose(id: string) {
+    setTemplate(id);
+    const source = profiles.find((p) => p.id === id);
+    if (!source) return;
+    setSettings(source.settings);
+    setTags(source.tags.join(', '));
+    setForm((all) => ({ ...all, environment_id: source.environment_id, proxy_id: source.proxy_id ?? '', notes: source.notes }));
+  }
+  const profile = { ...form, settings, tags: tags.split(',') };
+  const save = () => item
+    ? api('PUT', `/profiles/${item.id}`, profile)
+    : api('POST', '/profiles/bulk', { profile, count, copy_from: template && copyData ? template : null });
   return (
     <FormDialog wide title={item ? t('Edit profile', 'Ubah profil') : t('New profile', 'Profil baru')} submit={item ? t('Save', 'Simpan') : t('Create', 'Buat')} onSubmit={save} onClose={onClose}>
+      {!item && <div className="cols">
+        <Field label={t('How many?', 'Berapa banyak?')} hint={count > 1 ? t('They get numbers: "Shop 1", "Shop 2", …', 'Diberi nomor: "Toko 1", "Toko 2", …') : undefined}>{(id, hint) => <input id={id} aria-describedby={hint} type="number" min={1} max={200} required value={count} onChange={(e) => setCount(e.target.valueAsNumber || 0)} />}</Field>
+        {profiles.length > 0 && <Field label={t('Start from (optional)', 'Mulai dari (opsional)')} hint={t('Uses that profile as a template.', 'Memakai profil itu sebagai templat.')}>{(id, hint) => <select id={id} aria-describedby={hint} value={template} onChange={(e) => choose(e.target.value)}><option value="">{t('Blank profile', 'Profil kosong')}</option>{profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</Field>}
+      </div>}
+      {template && <Check checked={copyData} onChange={setCopyData} label={t('Copy its extensions, logins and cookies as well', 'Salin juga ekstensi, login, dan cookie-nya')} hint={t('Its browser must be closed.', 'Browsernya harus tertutup.')} />}
       <div className="cols">
         <Field label={t('Name', 'Nama')}>{(id) => <input id={id} required autoFocus maxLength={80} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
         <Field label="Environment">{(id) => <select id={id} value={form.environment_id} onChange={(e) => setForm({ ...form, environment_id: e.target.value })}>{environments.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select>}</Field>
@@ -176,6 +219,7 @@ function EditDialog({ item, environments, proxies, preset, onClose }: { item?: P
         </select>}</Field>
         <Field label={t('User agent (optional)', 'User agent (opsional)')} hint={t('Changes the text only. Websites can still tell the real browser.', 'Hanya mengubah teks. Situs tetap bisa mengenali browser aslinya.')}>{(id, hint) => <input id={id} aria-describedby={hint} maxLength={512} value={settings.user_agent} onChange={(e) => set('user_agent', e.target.value)} />}</Field>
       </div>
+      <Field label={t('Labels (optional)', 'Label (opsional)')} hint={t('Separate them with commas, for example: shop, client A.', 'Pisahkan dengan koma, misalnya: toko, klien A.')}>{(id, hint) => <input id={id} aria-describedby={hint} value={tags} onChange={(e) => setTags(e.target.value)} />}</Field>
       <Field label={t('Notes', 'Catatan')}>{(id) => <textarea id={id} rows={2} maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />}</Field>
     </FormDialog>
   );

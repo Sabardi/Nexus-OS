@@ -14,6 +14,8 @@ use tokio::{
     time::timeout,
 };
 
+use super::tls::{self, Stream};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub host: String,
@@ -49,6 +51,8 @@ pub struct Upstream {
     pub host: String,
     pub port: u16,
     pub credentials: Option<Credentials>,
+    /// Encrypt the connection and accept only the certificate with this fingerprint.
+    pub tls_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -95,9 +99,9 @@ pub enum HttpForm {
 }
 
 impl Route {
-    pub async fn connect(&self, target: &Target, limit: Duration) -> Result<TcpStream, DialError> {
+    pub async fn connect(&self, target: &Target, limit: Duration) -> Result<Stream, DialError> {
         match self {
-            Self::Direct(direct) => direct.connect(target, limit).await,
+            Self::Direct(direct) => direct.connect(target, limit).await.map(|stream| Box::new(stream) as Stream),
             Self::Upstreams(upstreams) => {
                 let mut last = DialError::Proxy("no proxy is configured".into());
                 for upstream in upstreams {
@@ -111,7 +115,7 @@ impl Route {
         }
     }
 
-    pub async fn connect_http(&self, target: &Target, limit: Duration) -> Result<(TcpStream, HttpForm), DialError> {
+    pub async fn connect_http(&self, target: &Target, limit: Duration) -> Result<(Stream, HttpForm), DialError> {
         let Self::Upstreams(upstreams) = self else {
             return Ok((self.connect(target, limit).await?, HttpForm::Origin));
         };
@@ -151,7 +155,10 @@ impl Direct {
                 continue;
             }
             match self.open(address, limit).await {
-                Ok(stream) => return Ok(stream),
+                Ok(stream) => {
+                    let _ = stream.set_nodelay(true);
+                    return Ok(stream);
+                }
                 Err(message) => last = DialError::Destination(message),
             }
         }
@@ -174,14 +181,23 @@ impl Direct {
 }
 
 impl Upstream {
-    async fn open(&self, limit: Duration) -> Result<TcpStream, DialError> {
-        timeout(limit, TcpStream::connect((self.host.as_str(), self.port)))
-            .await
-            .map_err(|_| DialError::Proxy(format!("proxy {} timed out", self.name)))?
-            .map_err(|e| DialError::Proxy(format!("proxy {} is unreachable: {e}", self.name)))
+    async fn open(&self, limit: Duration) -> Result<Stream, DialError> {
+        let connect = async {
+            let stream = TcpStream::connect((self.host.as_str(), self.port))
+                .await
+                .map_err(|e| DialError::Proxy(format!("proxy {} is unreachable: {e}", self.name)))?;
+            let _ = stream.set_nodelay(true);
+            match &self.tls_fingerprint {
+                Some(fingerprint) => tls::connect(stream, fingerprint).await.map_err(|e| {
+                    DialError::Proxy(format!("proxy {} could not prove that it is your server: {e}", self.name))
+                }),
+                None => Ok(Box::new(stream) as Stream),
+            }
+        };
+        timeout(limit, connect).await.map_err(|_| DialError::Proxy(format!("proxy {} timed out", self.name)))?
     }
 
-    pub async fn connect(&self, target: &Target, limit: Duration) -> Result<TcpStream, DialError> {
+    pub async fn connect(&self, target: &Target, limit: Duration) -> Result<Stream, DialError> {
         let mut stream = self.open(limit).await?;
         let handshake = async {
             match self.protocol {
@@ -203,7 +219,7 @@ impl Upstream {
         DialError::Proxy(format!("proxy {} rejected the username or password", self.name))
     }
 
-    async fn http_connect(&self, stream: &mut TcpStream, target: &Target) -> Result<(), DialError> {
+    async fn http_connect(&self, stream: &mut Stream, target: &Target) -> Result<(), DialError> {
         let mut request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
         if let Some(credentials) = &self.credentials {
             request.push_str(&format!("Proxy-Authorization: {}\r\n", credentials.basic()));
@@ -230,7 +246,7 @@ impl Upstream {
         }
     }
 
-    async fn socks5_connect(&self, stream: &mut TcpStream, target: &Target) -> Result<(), DialError> {
+    async fn socks5_connect(&self, stream: &mut Stream, target: &Target) -> Result<(), DialError> {
         let io = |_| self.broken();
         let method = if self.credentials.is_some() { 2 } else { 0 };
         stream.write_all(&[5, 1, method]).await.map_err(io)?;

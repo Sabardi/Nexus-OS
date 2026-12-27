@@ -3,10 +3,7 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use sha2::{Digest, Sha256};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
-};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::dial::{Credentials, Target};
 
@@ -69,7 +66,10 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     Sha256::digest(a) == Sha256::digest(b)
 }
 
-pub async fn read_socks5(stream: &mut TcpStream, auth: Option<&Credentials>) -> Result<Request, Failure> {
+pub async fn read_socks5(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    auth: Option<&Credentials>,
+) -> Result<Request, Failure> {
     if stream.read_u8().await? != 5 {
         return Err(Failure::Drop);
     }
@@ -120,11 +120,16 @@ pub async fn read_socks5(stream: &mut TcpStream, auth: Option<&Credentials>) -> 
     Ok(Request::Tunnel { target: Target { host, port }, early: Vec::new(), socks: true })
 }
 
-pub async fn socks5_reply(stream: &mut TcpStream, code: u8) -> std::io::Result<()> {
+pub async fn socks5_reply(stream: &mut (impl AsyncRead + AsyncWrite + Unpin), code: u8) -> std::io::Result<()> {
     stream.write_all(&[5, code, 0, 1, 0, 0, 0, 0, 0, 0]).await
 }
 
-pub async fn http_reply(stream: &mut TcpStream, status: &str, extra: &str, body: &str) -> std::io::Result<()> {
+pub async fn http_reply(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    status: &str,
+    extra: &str,
+    body: &str,
+) -> std::io::Result<()> {
     let text = format!(
         "HTTP/1.1 {status}\r\n{extra}Content-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
@@ -132,7 +137,10 @@ pub async fn http_reply(stream: &mut TcpStream, status: &str, extra: &str, body:
     stream.write_all(text.as_bytes()).await
 }
 
-pub async fn read_http(stream: &mut TcpStream, auth: Option<&Credentials>) -> Result<Request, Failure> {
+pub async fn read_http(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    auth: Option<&Credentials>,
+) -> Result<Request, Failure> {
     let mut buffer = Vec::with_capacity(2048);
     let end = loop {
         if let Some(at) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {

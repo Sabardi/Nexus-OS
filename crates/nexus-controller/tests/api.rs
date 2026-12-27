@@ -3,6 +3,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use nexus_agent::{
+    actions::Standalone,
     client,
     protocol::{generate_key, public_hex, RequestProof, HEADERS, HEARTBEAT_PATH},
 };
@@ -272,7 +273,7 @@ async fn agent_enrolls_reports_and_runs_signed_commands() {
     assert_eq!(owner.status(Method::POST, &commands, json!({ "action": "shell" })).await, 422);
     owner.ok(Method::POST, &commands, json!({ "action": "ping" })).await;
     let dir = agent_dir.path().to_owned();
-    let agent = tokio::spawn(async move { client::run(&dir).await });
+    let agent = tokio::spawn(async move { client::run(&dir, Arc::new(Standalone)).await });
     let mut result = Value::Null;
     for _ in 0..100 {
         result = owner.get(&commands).await[0].clone();
@@ -301,6 +302,167 @@ async fn agent_enrolls_reports_and_runs_signed_commands() {
         }
         assert_eq!(request.send().await.unwrap().status(), expected);
     }
+}
+
+/// Repeat a request until its answer satisfies the check.
+async fn wait_for(client: &Client, path: &str, ready: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..200 {
+        let value = client.get(path).await;
+        if ready(&value) {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("{path} did not reach the expected state: {}", client.get(path).await);
+}
+
+#[tokio::test]
+async fn a_server_shares_its_connection_with_one_code() {
+    let (server, computer) = (Nexus::start().await, Nexus::start().await);
+    let (server_owner, owner) = (server.owner().await, computer.owner().await);
+    let echo = format!("{}/agent/v1/ip", server.base);
+    let settings = json!({ "egress_echo_url": echo, "browser_path": "", "run_retention_days": 30 });
+    owner.ok(Method::PUT, "/api/settings", settings).await;
+
+    let share = json!({ "name": "share", "port": free_port() });
+    assert_eq!(server_owner.status(Method::POST, "/api/proxies/share", share.clone()).await, 428, "needs approval");
+    let mut approved = share.clone();
+    approved["approve"] = json!(true);
+    let shared = server_owner.ok(Method::POST, "/api/proxies/share", approved).await;
+    assert_eq!((&shared["status"], &shared["has_password"]), (&json!("running"), &json!(true)));
+    let path = format!("/api/proxies/{}", shared["id"].as_str().unwrap());
+    let code = server_owner.ok(Method::POST, &format!("{path}/code"), json!({ "host": "127.0.0.1" })).await;
+    let code = code["code"].as_str().unwrap().to_owned();
+    let connect = |name: &str, own: bool| json!({ "name": name, "code": code, "ownership_confirmed": own });
+    assert_eq!(owner.status(Method::POST, "/api/proxies/connect", connect("vps", false)).await, 422);
+
+    // The server protects its own private network, and the test service is in it.
+    let connected = owner.ok(Method::POST, "/api/proxies/connect", connect("vps", true)).await;
+    assert_eq!(connected["report"]["ok"], false);
+
+    server_owner.ok(Method::POST, &format!("{path}/stop"), json!({ "approve": true })).await;
+    let fields = ["name", "kind", "protocol", "host", "port", "username", "autostart"];
+    let mut proxy = json!({ "allow_private_destinations": true });
+    for field in fields {
+        proxy[field] = shared[field].clone();
+    }
+    server_owner.ok(Method::PUT, &path, json!({ "proxy": proxy })).await;
+    server_owner.ok(Method::POST, &format!("{path}/start"), json!({ "approve": true })).await;
+    let verify = format!("/api/proxies/{}/verify", connected["proxy"]["id"].as_str().unwrap());
+    let report = owner.ok(Method::POST, &verify, json!({})).await;
+    assert_eq!((&report["ok"], &report["egress_ip"]), (&json!(true), &json!("127.0.0.1")), "{report}");
+    // Secrets stay out of the audit log and out of lists.
+    let secret = &code[20..];
+    assert!(!server_owner.get("/api/audit").await.to_string().contains(secret));
+    assert!(!owner.get("/api/proxies").await.to_string().contains(secret));
+}
+
+#[tokio::test]
+async fn two_step_sign_in() {
+    let nexus = Nexus::start().await;
+    let owner = nexus.owner().await;
+    let started = owner.ok(Method::POST, "/api/me/mfa/start", json!({})).await;
+    let secret = started["secret"].as_str().unwrap();
+    assert!(started["qr"].as_array().unwrap().len() > 20);
+    let code = |offset: i64| nexus_core::mfa::code(secret, chrono::Utc::now().timestamp() + offset).unwrap();
+    assert_eq!(owner.status(Method::POST, "/api/me/mfa/enable", json!({ "code": "abc" })).await, 422);
+    let first = code(0);
+    let enabled = owner.ok(Method::POST, "/api/me/mfa/enable", json!({ "code": first })).await;
+    let recovery = enabled["recovery_codes"][0].as_str().unwrap().to_owned();
+
+    let login = |code: Option<&str>| json!({ "username": "owner", "password": PASSWORD, "code": code });
+    let client = Client::new(&nexus.base);
+    let (status, body) = client.call(Method::POST, "/api/login", login(None)).await;
+    assert_eq!((status.as_u16(), &body["error"]["code"]), (401, &json!("mfa_required")));
+    assert_eq!(client.status(Method::POST, "/api/login", login(Some(&first))).await, 401, "a code works once");
+    client.ok(Method::POST, "/api/login", login(Some(&code(30)))).await;
+    assert_eq!(client.get("/api/status").await["user"]["mfa_enabled"], true);
+    client.ok(Method::POST, "/api/login", login(Some(&recovery))).await;
+    assert_eq!(client.status(Method::POST, "/api/login", login(Some(&recovery))).await, 401);
+
+    assert_eq!(owner.status(Method::POST, "/api/me/mfa/disable", json!({ "password": "wrong" })).await, 422);
+    owner.ok(Method::POST, "/api/me/mfa/disable", json!({ "password": PASSWORD })).await;
+    client.ok(Method::POST, "/api/login", login(None)).await;
+}
+
+#[tokio::test]
+async fn a_node_is_controlled_only_with_its_owners_permission() {
+    let (main, server) = (Nexus::start().await, Nexus::start().await);
+    let (owner, server_owner) = (main.owner().await, server.owner().await);
+    let port = free_port();
+    let proxy = server_owner.ok(Method::POST, "/api/proxies", local_proxy("exit", port)).await;
+    // Port 0 in the test configuration stands for a random one, so the code gets the real address here.
+    let token = owner.ok(Method::POST, "/api/nodes/token", json!({})).await;
+    assert!(token["code"].as_str().unwrap().starts_with("nexus-node-"));
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let invitation = json!({ "controller": main.base, "token": token["token"], "ca": null });
+    let code = format!("nexus-node-{}", URL_SAFE_NO_PAD.encode(invitation.to_string()));
+    let joined = server_owner.ok(Method::POST, "/api/membership", json!({ "code": code, "name": "vps" })).await;
+    assert_eq!((&joined["controller"], &joined["remote_control"]), (&json!(main.base), &json!(false)));
+
+    let node = wait_for(&owner, "/api/nodes", |nodes| !nodes[0]["metrics"].is_null()).await[0].clone();
+    let commands = format!("/api/nodes/{}/commands", node["id"].as_str().unwrap());
+    assert_eq!(owner.status(Method::POST, &commands, json!({ "action": "inventory" })).await, 422, "not allowed yet");
+
+    server_owner.ok(Method::POST, "/api/membership/remote-control", json!({ "allowed": true })).await;
+    let allowed = |nodes: &Value| {
+        let all = nodes[0]["capabilities"].as_array().unwrap();
+        all.iter().any(|c| c["id"] == "remote_control" && c["status"] == "supported")
+    };
+    wait_for(&owner, "/api/nodes", allowed).await;
+    assert_eq!(owner.status(Method::POST, &commands, json!({ "action": "start_proxy" })).await, 422, "no target");
+    for (action, state) in [("start_proxy", "running"), ("stop_proxy", "stopped")] {
+        owner.ok(Method::POST, &commands, json!({ "action": action, "target": proxy["id"] })).await;
+        let done = wait_for(&owner, &commands, |all| all[0]["status"] == "succeeded").await;
+        assert_eq!(done[0]["result"]["proxies"][0]["status"], state, "{done}");
+        assert_eq!(server_owner.get("/api/proxies").await[0]["status"], state);
+    }
+    server_owner.ok(Method::DELETE, "/api/membership", json!({})).await;
+    assert_eq!(server_owner.get("/api/membership").await["controller"], Value::Null);
+}
+
+#[tokio::test]
+async fn many_profiles_and_sharing_with_the_team() {
+    let nexus = Nexus::start().await;
+    let owner = nexus.owner().await;
+    let environment = |name: &str| json!({ "environment": { "name": name, "policy": "manual_direct" } });
+    let shop = owner.ok(Method::POST, "/api/environments", environment("shop")).await;
+    let private = owner.ok(Method::POST, "/api/environments", environment("private")).await;
+    let many = |environment: &Value, count: usize| json!({ "profile": { "environment_id": environment["id"], "name": "Seller", "tags": ["shop"] }, "count": count });
+    owner.ok(Method::POST, "/api/profiles/bulk", many(&shop, 3)).await;
+    owner.ok(Method::POST, "/api/profiles/bulk", many(&shop, 2)).await;
+    owner.ok(Method::POST, "/api/profiles/bulk", many(&private, 1)).await;
+    assert_eq!(owner.status(Method::POST, "/api/profiles/bulk", many(&shop, 0)).await, 422);
+    let profiles = owner.get("/api/profiles").await;
+    let names: Vec<_> = profiles.as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Seller", "Seller 1", "Seller 2", "Seller 3", "Seller 4", "Seller 5"]);
+    assert_eq!(profiles[0]["tags"], json!(["shop"]));
+    let hidden = profiles[0]["id"].as_str().unwrap();
+    owner.ok(Method::POST, "/api/proxies", local_proxy("other", free_port())).await;
+
+    let operator = nexus.user(&owner, "operator").await;
+    assert_eq!(operator.get("/api/profiles").await.as_array().unwrap().len(), 6);
+    let users = owner.get("/api/users").await;
+    let id = users.as_array().unwrap().iter().find(|u| u["username"] == "operator").unwrap()["id"].as_str().unwrap();
+    let share = format!("/api/users/{id}/environments");
+    owner.ok(Method::PUT, &share, json!({ "environments": [shop["id"]] })).await;
+    assert_eq!(operator.get("/api/profiles").await.as_array().unwrap().len(), 5);
+    assert_eq!(operator.get("/api/environments").await.as_array().unwrap().len(), 1);
+    assert_eq!(operator.get("/api/proxies").await, json!([]));
+    let overview = operator.get("/api/overview").await;
+    assert_eq!((&overview["profiles"], &overview["proxies"]), (&json!(5), &json!(0)));
+    let private_id = private["id"].as_str().unwrap();
+    for (method, path, status) in [
+        (Method::POST, format!("/api/profiles/{hidden}/start"), 404),
+        (Method::POST, format!("/api/profiles/{hidden}/stop"), 404),
+        (Method::GET, format!("/api/profiles/{hidden}/backups"), 404),
+        (Method::POST, format!("/api/environments/{private_id}/start"), 404),
+        (Method::GET, "/api/network/report".into(), 403),
+    ] {
+        assert_eq!(operator.status(method, &path, json!({})).await, status, "{path}");
+    }
+    owner.ok(Method::PUT, &share, json!({ "environments": null })).await;
+    assert_eq!(operator.get("/api/profiles").await.as_array().unwrap().len(), 6);
 }
 
 /// The complete path: environment, own proxy, browser, automation, backup.

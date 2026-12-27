@@ -3,13 +3,14 @@
 mod serve;
 mod tls;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use clap::{Parser, Subcommand};
+use nexus_agent::actions::Standalone;
 use nexus_core::{
     config::{create_private_dir, default_data_dir, Config},
     db::{Db, MigrationPolicy},
-    logging, Result,
+    logging, Error, Result,
 };
 
 #[derive(Parser)]
@@ -118,10 +119,17 @@ async fn agent(data_dir: &std::path::Path, command: AgentCommand) -> Result<()> 
             println!("Enrolled as node {id}. Start reporting with: nexus agent run");
             Ok(())
         }
-        AgentCommand::Run => tokio::select! {
-            result = nexus_agent::client::run(data_dir) => result,
-            _ = tokio::signal::ctrl_c() => Ok(()),
-        },
+        AgentCommand::Run => {
+            // A running NEXUS reports by itself, and two reporters would share the commands.
+            let lock = std::fs::File::create(data_dir.join("nexus.lock"))?;
+            if lock.try_lock().is_err() {
+                return Err(Error::conflict("NEXUS is running here and already reports to the controller"));
+            }
+            tokio::select! {
+                result = nexus_agent::client::run(data_dir, Arc::new(Standalone)) => result,
+                _ = tokio::signal::ctrl_c() => Ok(()),
+            }
+        }
     }
 }
 

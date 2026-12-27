@@ -28,10 +28,6 @@ impl Role {
     pub fn allows(self, permission: Permission) -> bool {
         self >= permission.minimum_role()
     }
-
-    pub fn permissions(self) -> Vec<Permission> {
-        Permission::ALL.into_iter().filter(|p| self.allows(*p)).collect()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -88,11 +84,11 @@ mod tests {
 
     #[test]
     fn roles_are_strictly_ordered() {
-        assert_eq!(Role::Viewer.permissions(), vec![Permission::View]);
+        assert!(Role::Viewer.allows(Permission::View) && !Role::Viewer.allows(Permission::RunProfiles));
         assert!(Role::Operator.allows(Permission::RunProxies));
         assert!(!Role::Operator.allows(Permission::ManageProxies));
         assert!(!Role::Administrator.allows(Permission::ManageUsers));
-        assert_eq!(Role::Owner.permissions().len(), Permission::ALL.len());
+        assert!(Permission::ALL.into_iter().all(|permission| Role::Owner.allows(permission)));
         assert_eq!(Role::parse("root"), None);
     }
 }
