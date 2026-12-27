@@ -205,6 +205,9 @@ async fn malformed_input_is_dropped() {
 #[tokio::test]
 async fn management_network_is_unchanged_by_proxy_lifecycle() {
     let before = discovery::inspect().baseline();
+    // Without this, a script that fails on Windows would make the comparison meaningless.
+    #[cfg(windows)]
+    assert_eq!(before.unreadable, Vec::<String>::new());
     let echo = format!("http://{}", echo_service().await);
     let proxy = start(options(Accept::Http, false, direct())).await.unwrap();
     egress::verify(&upstream(&proxy, Protocol::Http, false), &echo, None).await;

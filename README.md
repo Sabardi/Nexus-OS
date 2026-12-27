@@ -45,10 +45,10 @@ No administrator rights are needed. [INSTALLATION.md](INSTALLATION.md) has the d
 | | Built | Automated tests | Used by hand |
 |---|---|---|---|
 | Linux x64 | yes | all, with real Chrome | the whole dashboard |
-| Windows x64 | cross-compiled | not yet | started under Wine only, **not on real Windows** |
+| Windows x64 | yes | all, with real Chrome, on Windows Server 2025 | not yet, also **not over Remote Desktop** |
 | macOS | not yet | not yet | not yet |
 
-Firefox can be selected but is experimental and untested; automation needs a Chromium-family browser. CI is set up to build and test on all three systems.
+Firefox can be selected but is experimental and untested; automation needs a Chromium-family browser. CI builds and tests on Windows and Linux; the macOS run has not finished yet.
 
 ## Not built yet
 

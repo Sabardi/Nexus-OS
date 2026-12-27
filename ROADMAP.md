@@ -3,7 +3,7 @@
 Nothing on this page exists yet. The order can change.
 
 **Next: prove it on every system**
-- Run the full tests on real Windows and macOS, including over Remote Desktop
+- Run the full tests on macOS, and use the program by hand on Windows over Remote Desktop
 - Firefox support out of experimental
 - Code signing, checksums and third-party license notices for downloads
 

@@ -41,7 +41,7 @@ Tidak perlu hak administrator.
 | | Dibangun | Tes otomatis | Dicoba langsung |
 |---|---|---|---|
 | Linux x64 | ya | semua, dengan Chrome asli | seluruh dashboard |
-| Windows x64 | dikompilasi dari Linux | belum | baru dijalankan lewat Wine, **belum di Windows asli** |
+| Windows x64 | ya | semua, dengan Chrome asli, di Windows Server 2025 | belum, juga **belum lewat Remote Desktop** |
 | macOS | belum | belum | belum |
 
 Firefox bisa dipilih tetapi masih eksperimental dan belum diuji.
