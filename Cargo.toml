@@ -34,7 +34,7 @@ hmac = "0.12"
 maxminddb = "0.34"
 qrcode = { version = "0.14", default-features = false }
 sha1 = "0.10"
-rand = "0.8"
+rand = "0.9"
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring", "crypto"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "socks", "rustls-tls-webpki-roots-no-provider"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
