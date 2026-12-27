@@ -1,0 +1,16 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove passwords, tokens and IP addresses first. Report security problems privately, see SECURITY.md.
+  - type: textarea
+    attributes: { label: "What happened, and what did you expect?" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Steps to repeat it }
+    validations: { required: true }
+  - type: input
+    attributes: { label: "NEXUS version, operating system and browser" }
+    validations: { required: true }

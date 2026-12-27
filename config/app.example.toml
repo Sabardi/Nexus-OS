@@ -1,0 +1,22 @@
+# Copy to config.toml inside the NEXUS data directory. Every key is optional;
+# the values below are the defaults. Never commit your real config.toml.
+
+[server]
+host = "127.0.0.1"      # Any other address requires tls_cert and tls_key.
+port = 7870
+allowed_hosts = []      # Extra host names for the dashboard, e.g. ["nexus.lan"].
+# tls_cert = "/path/to/tls/server.pem"
+# tls_key = "/path/to/tls/server.key"
+
+[security]
+session_hours = 12
+max_failed_logins = 5
+lockout_minutes = 15
+
+[network]
+# Proxy instances may never listen on these ports. The RDP port detected on the
+# machine and the dashboard port are always protected as well.
+protected_ports = [22, 135, 139, 445, 3389, 5900, 5985, 5986]
+
+[logging]
+level = "info"          # error, warn, info, debug or trace.

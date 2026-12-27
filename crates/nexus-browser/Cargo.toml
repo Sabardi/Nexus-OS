@@ -1,0 +1,28 @@
+[package]
+name = "nexus-browser"
+description = "Browser detection, isolated launch, automation and profile backups"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+chacha20poly1305.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+nexus-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+sysinfo.workspace = true
+
+[dev-dependencies]
+nexus-net.workspace = true
+tempfile.workspace = true

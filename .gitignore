@@ -1,0 +1,24 @@
+# Build output
+/target/
+/dist/
+node_modules/
+apps/dashboard/dist/
+
+# Never commit configuration, credentials or user data
+.env
+.env.*
+!.env.example
+config.toml
+*.db
+*.db-shm
+*.db-wal
+*.pem
+*.key
+*.nxbak
+/data/
+
+# Editors and systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
