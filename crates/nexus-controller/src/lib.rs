@@ -3,6 +3,7 @@
 
 mod api;
 mod services;
+pub mod startup;
 
 use std::{future::Future, net::TcpListener, sync::Arc, time::Duration};
 

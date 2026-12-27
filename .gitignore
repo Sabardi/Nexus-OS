@@ -22,3 +22,7 @@ config.toml
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Desktop app
+/apps/desktop/target/
+/apps/desktop/gen/

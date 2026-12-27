@@ -1232,7 +1232,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "ed25519-dalek",
@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-browser"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -1271,7 +1271,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "nexus-agent",
@@ -1280,8 +1280,6 @@ dependencies = [
  "nexus-core",
  "nexus-net",
  "rcgen",
- "reqwest",
- "rustls",
  "serde_json",
  "tokio",
  "tracing",
@@ -1289,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-controller"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "axum-server",
@@ -1313,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -1335,7 +1333,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-net"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "nexus-core",

@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand};
 use nexus_core::{
     config::{create_private_dir, default_data_dir, Config},
     db::{Db, MigrationPolicy},
-    logging, Error, Result,
+    logging, Result,
 };
 
 #[derive(Parser)]
@@ -90,13 +90,10 @@ fn main() -> std::process::ExitCode {
 fn run(cli: Cli) -> Result<()> {
     let data_dir = cli.data_dir.map_or_else(default_data_dir, Ok)?;
     let data_dir = std::path::absolute(data_dir)?;
-    install_crypto()?;
+    nexus_controller::startup::install_crypto()?;
     let runtime = tokio::runtime::Runtime::new()?;
     match cli.command.unwrap_or(Command::Serve { no_open: false }) {
-        Command::Serve { no_open } => {
-            create_private_dir(&data_dir)?;
-            runtime.block_on(serve::run(&data_dir, !no_open))
-        }
+        Command::Serve { no_open } => runtime.block_on(serve::run(&data_dir, !no_open)),
         Command::Agent { command } => {
             create_private_dir(&data_dir)?;
             let config = Config::load(&data_dir)?;
@@ -112,15 +109,6 @@ fn run(cli: Cli) -> Result<()> {
         Command::Doctor => doctor(),
         Command::TlsInit { hosts } => tls::init(&data_dir, hosts),
     }
-}
-
-// Browsers and proxies in use today do not require post-quantum key exchange,
-// and `ring` builds on every target without extra tools.
-#[allow(deprecated)]
-fn install_crypto() -> Result<()> {
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .map_err(|_| Error::internal("TLS is already initialised"))
 }
 
 async fn agent(data_dir: &std::path::Path, command: AgentCommand) -> Result<()> {
