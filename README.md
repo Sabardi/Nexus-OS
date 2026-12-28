@@ -52,7 +52,7 @@ No administrator rights are needed. [INSTALLATION.md](INSTALLATION.md) has the d
 |---|---|---|---|
 | Linux x64 | all, with real Chrome | yes | the whole dashboard |
 | Windows x64 | all, with real Chrome, on Windows Server 2025 | yes | not yet, also **not over Remote Desktop** |
-| macOS | all, with real Chrome | not yet | not yet |
+| macOS (Intel and Apple silicon) | all, with real Chrome, on Apple silicon | yes, on Intel | not yet |
 
 Firefox can be selected but is experimental and untested; automation and device tests need a Chromium-family browser. The tests run on GitHub for all three systems after every change.
 

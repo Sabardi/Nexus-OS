@@ -50,7 +50,7 @@ Tidak perlu hak administrator.
 |---|---|---|---|
 | Linux x64 | semua, dengan Chrome asli | ya | seluruh dashboard |
 | Windows x64 | semua, dengan Chrome asli, di Windows Server 2025 | ya | belum, juga **belum lewat Remote Desktop** |
-| macOS | semua, dengan Chrome asli | belum | belum |
+| macOS (Intel dan Apple silicon) | semua, dengan Chrome asli, di Apple silicon | ya, di Intel | belum |
 
 Firefox bisa dipilih tetapi masih eksperimental dan belum diuji.
 
