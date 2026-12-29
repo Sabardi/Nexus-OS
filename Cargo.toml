@@ -20,7 +20,7 @@ nexus-agent = { path = "crates/nexus-agent" }
 nexus-controller = { path = "crates/nexus-controller" }
 
 
-argon2 = "0.5"
+argon2 = "0.6"
 axum = "0.8"
 axum-server = { version = "0.9", default-features = false, features = ["tls-rustls-no-provider"] }
 base64 = "0.22"
